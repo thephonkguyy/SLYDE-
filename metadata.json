@@ -1,0 +1,6 @@
+{
+  "name": "SLYDE",
+  "description": "SLYDE offline storage management application with Swipe Cleaner, Storage Insights, Media Gallery, Video Player, File Explorer, and Trash.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

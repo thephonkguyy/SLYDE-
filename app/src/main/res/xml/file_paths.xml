@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-path
+        name="external_files"
+        path="." />
+    <cache-path
+        name="archive_preview"
+        path="archive_preview" />
+    <cache-path
+        name="media_thumbs"
+        path="media_thumbs" />
+</paths>
