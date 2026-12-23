@@ -6,6 +6,7 @@ import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
+import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.animateColor
 import androidx.compose.animation.core.Animatable
@@ -251,11 +252,11 @@ half4 main(float2 fragCoord) {
     float fresnelKey = pow(max(dot(normal, keyDir), 0.0001), 3.0) * lipProfile;
     float fresnelBounce = pow(max(-dot(normal, keyDir), 0.0001), 3.4) * lipProfile * 0.48;
 
-    float edgeHighlight = ((upperArc + lowerArc * 0.62) * lipProfile * mix(0.18, 0.14, isDark))
-        + ((fresnelKey + fresnelBounce) * mix(0.16, 0.13, isDark));
+    float edgeHighlight = ((upperArc + lowerArc * 0.62) * lipProfile * mix(0.20, 0.22, isDark))
+        + ((fresnelKey + fresnelBounce) * mix(0.18, 0.20, isDark));
 
     // Soft cool cyan/white caustic crest riding the traveling perimeter ripple
-    float3 rippleCaustic = float3(0.74, 0.92, 1.0) * (edgeRipple * lipProfile * mix(0.20, 0.17, isDark));
+    float3 rippleCaustic = float3(0.74, 0.92, 1.0) * (edgeRipple * lipProfile * mix(0.22, 0.24, isDark));
 
     rgb = clamp(rgb + float3(edgeHighlight) + rippleCaustic, float3(0.0), float3(1.0));
     return half4(half3(rgb), half(1.0));
@@ -391,13 +392,13 @@ half4 main(float2 fragCoord) {
 
     // Soft cyan/teal refractive caustic accent woven delicately into the outer water meniscus
     float causticArc = pow(max(-ndl, 0.0001), 2.2) * edgeBand * (1.0 - smoothstep(0.0, safeRim * 0.72, distIn));
-    float3 accentLight = accentColor * ((causticArc * 0.24 + graze * 0.55) * mix(0.75, 1.0, isDark));
+    float3 accentLight = accentColor * ((causticArc * 0.30 + graze * 0.62) * mix(0.78, 1.0, isDark));
 
-    float specWhite = (arcTop * 0.44 + arcBot * 0.26 + graze * 0.12) * mix(0.95, 0.80, isDark);
+    float specWhite = (arcTop * 0.50 + arcBot * 0.30 + graze * 0.14) * mix(0.95, 0.90, isDark);
     rgb = clamp(rgb + float3(specWhite) + accentLight, float3(0.0), float3(1.0));
 
     // Soft center luminosity whisper so active icon pops cleanly without any milky haze
-    float centerGlow = (1.0 - r2) * mix(0.045, 0.035, isDark);
+    float centerGlow = (1.0 - r2) * mix(0.045, 0.055, isDark);
     rgb = clamp(rgb + float3(centerGlow), float3(0.0), float3(1.0));
 
     return half4(half3(rgb), half(1.0));
@@ -409,8 +410,20 @@ half4 main(float2 fragCoord) {
  * and its Liquid Glass consumers so sampling never races with recording or teardown.
  */
 class BackdropLayerState {
+    // Draw-phase Snapshot counter incremented strictly on isReady edge transitions so consumers
+    // whose display list was first recorded while isReady == false re-draw immediately once ready,
+    // with zero recompositions and zero frame loops.
+    internal var readyVersion by mutableIntStateOf(0)
+        private set
+
     @Volatile
     var isReady: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                readyVersion++
+            }
+        }
 
     @Volatile
     var isRecording: Boolean = false
@@ -442,15 +455,28 @@ private interface OpticalShaderHandle
  * Isolated API 31+ RenderEffect helper so ART on Android 11 (API 30) and older never verifies
  * or resolves unavailable `android.graphics.RenderEffect` classes inside composables.
  */
+private const val LIQUID_GLASS_NAV_LOG_TAG = "LiquidGlass"
+
 @RequiresApi(Build.VERSION_CODES.S)
 private object LiquidGlassRenderEffectApi31 {
     class BlurHandle(val effect: RenderEffect) : BackdropBlurHandle
+
+    @Volatile
+    private var loggedBlurError = false
+
+    @Volatile
+    private var loggedVibranceError = false
 
     fun createBlur(blurRadiusPx: Float): BackdropBlurHandle? {
         val safeRadius = blurRadiusPx.safeFinite(0f).coerceAtMost(160f)
         if (safeRadius <= 0f) return null
         return runCatching {
             BlurHandle(RenderEffect.createBlurEffect(safeRadius, safeRadius, Shader.TileMode.CLAMP))
+        }.onFailure { err ->
+            if (!loggedBlurError) {
+                loggedBlurError = true
+                Log.w(LIQUID_GLASS_NAV_LOG_TAG, "createBlur failed (radius=$safeRadius)", err)
+            }
         }.getOrNull()
     }
 
@@ -464,6 +490,11 @@ private object LiquidGlassRenderEffectApi31 {
             val matrix = ColorMatrix().apply { setSaturation(safeSat) }
             val vibrance = RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(matrix))
             RenderEffect.createChainEffect(vibrance, blur).asComposeRenderEffect()
+        }.onFailure { err ->
+            if (!loggedVibranceError) {
+                loggedVibranceError = true
+                Log.w(LIQUID_GLASS_NAV_LOG_TAG, "createVibranceBlurChain failed", err)
+            }
         }.getOrNull()
     }
 }
@@ -476,15 +507,40 @@ private object LiquidGlassRenderEffectApi31 {
 private object LiquidGlassOpticalShaderApi33 {
     class ShaderHandle(val shader: RuntimeShader) : OpticalShaderHandle
 
+    @Volatile
+    private var loggedDiscCompileError = false
+
+    @Volatile
+    private var loggedPerimeterCompileError = false
+
+    @Volatile
+    private var loggedDiscEffectError = false
+
+    @Volatile
+    private var loggedIconEffectError = false
+
+    @Volatile
+    private var loggedPerimeterEffectError = false
+
     fun compileSelectionDiscShader(): OpticalShaderHandle? {
         return runCatching {
             ShaderHandle(RuntimeShader(SELECTION_DISC_OPTICAL_LENS_SHADER))
+        }.onFailure { err ->
+            if (!loggedDiscCompileError) {
+                loggedDiscCompileError = true
+                Log.w(LIQUID_GLASS_NAV_LOG_TAG, "Selection disc AGSL compile failed", err)
+            }
         }.getOrNull()
     }
 
     fun compilePerimeterLensShader(): OpticalShaderHandle? {
         return runCatching {
             ShaderHandle(RuntimeShader(LIQUID_GLASS_PERIMETER_LENS_SHADER))
+        }.onFailure { err ->
+            if (!loggedPerimeterCompileError) {
+                loggedPerimeterCompileError = true
+                Log.w(LIQUID_GLASS_NAV_LOG_TAG, "Perimeter lens AGSL compile failed", err)
+            }
         }.getOrNull()
     }
 
@@ -521,6 +577,11 @@ private object LiquidGlassOpticalShaderApi33 {
             shader.setFloatUniform("preserveAlpha", 0f)
             val lensEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
             RenderEffect.createChainEffect(lensEffect, blur).asComposeRenderEffect()
+        }.onFailure { err ->
+            if (!loggedDiscEffectError) {
+                loggedDiscEffectError = true
+                Log.w(LIQUID_GLASS_NAV_LOG_TAG, "buildSelectionDiscLensEffect failed (${widthPx}x${heightPx})", err)
+            }
         }.getOrNull()
     }
 
@@ -554,6 +615,11 @@ private object LiquidGlassOpticalShaderApi33 {
             )
             shader.setFloatUniform("preserveAlpha", 1f)
             RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
+        }.onFailure { err ->
+            if (!loggedIconEffectError) {
+                loggedIconEffectError = true
+                Log.w(LIQUID_GLASS_NAV_LOG_TAG, "buildSelectionDiscIconLensEffect failed (${widthPx}x${heightPx})", err)
+            }
         }.getOrNull()
     }
 
@@ -590,9 +656,17 @@ private object LiquidGlassOpticalShaderApi33 {
             shader.setFloatUniform("isDark", if (isDark) 1f else 0f)
             val lensEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
             RenderEffect.createChainEffect(lensEffect, blur).asComposeRenderEffect()
+        }.onFailure { err ->
+            if (!loggedPerimeterEffectError) {
+                loggedPerimeterEffectError = true
+                Log.w(LIQUID_GLASS_NAV_LOG_TAG, "buildPerimeterLensEffect failed (${widthPx}x${heightPx})", err)
+            }
         }.getOrNull()
     }
 }
+
+@Volatile
+private var loggedDrawBackdropError = false
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBackdropLayerSafely(
     backdropLayer: GraphicsLayer,
@@ -600,6 +674,10 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBackdropLayerSa
     translateX: Float,
     translateY: Float
 ) {
+    // Subscribe this draw scope to readyVersion so an early frame drawn while isReady == false
+    // immediately invalidates and binds to the live layer once the first record completes.
+    @Suppress("UNUSED_VARIABLE")
+    val readySignal = backdropState?.readyVersion
     if (backdropLayer.isReleased) return
     if (backdropState != null && (!backdropState.isReady || backdropState.isRecording)) return
     if (backdropLayer.size.width <= 0 || backdropLayer.size.height <= 0) return
@@ -608,6 +686,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBackdropLayerSa
     runCatching {
         translate(left = translateX, top = translateY) {
             drawLayer(backdropLayer)
+        }
+    }.onFailure { err ->
+        if (!loggedDrawBackdropError) {
+            loggedDrawBackdropError = true
+            Log.w(LIQUID_GLASS_NAV_LOG_TAG, "drawBackdropLayerSafely failed", err)
         }
     }
 }
@@ -783,18 +866,20 @@ private fun SelectionLensDisc(
     // immediately so the safe unoccluded two-pass layout takes over cleanly.
     val agslUnavailableAtRuntime = useAgslShader && !isUnderRowFallback &&
         discSize.width > 0 && discSize.height > 0 &&
-        (cachedDiscShader == null || cachedDiscIconShader == null || discIconRenderEffect == null)
+        (cachedDiscShader == null || discRenderEffect == null ||
+            (hasLiveIconLayer && (cachedDiscIconShader == null || discIconRenderEffect == null)))
     LaunchedEffect(agslUnavailableAtRuntime) {
         if (agslUnavailableAtRuntime) {
+            Log.w(LIQUID_GLASS_NAV_LOG_TAG, "AGSL unavailable at runtime on API ${Build.VERSION.SDK_INT}; activating RenderEffect fallback")
             onAgslRuntimeFailure?.invoke()
         }
     }
 
     val transparentTint = when {
-        supportsLiveBackdrop && isDark -> Color(0x280B1018)
-        supportsLiveBackdrop -> Color(0x36FFFFFF)
-        isDark -> Color(0x2E162230)
-        else -> Color(0x52FFFFFF)
+        supportsLiveBackdrop && isDark -> Color(0x140E1622)
+        supportsLiveBackdrop -> Color(0x20FFFFFF)
+        isDark -> Color(0x22162230)
+        else -> Color(0x3CFFFFFF)
     }
 
     Box(
@@ -1214,9 +1299,20 @@ private fun LiquidGlassBackdropLayer(
                             cornerRadius = corner
                         )
                     }
-                    // Full custom Canvas optical meniscus, focal swell, chromatic rim, Fresnel highlights,
-                    // and traveling perimeter ripple whenever AGSL RuntimeShader is not active.
-                    if (!isUsingActiveAgsl) {
+                    // Keep front-surface meniscus lip highlights, delicate chromatic rim glint, and
+                    // traveling caustic ripple cleanly ABOVE the translucent glass tint on every tier
+                    // so optical reflections are never buried under dark tint fill.
+                    if (isUsingActiveAgsl) {
+                        drawLiquidGlassFrontSpecularOverlay(
+                            density = density,
+                            cornerRadiusPx = effectiveCorner,
+                            isDark = isDark,
+                            rippleOriginX = quantizedLens.rippleOriginX,
+                            ripplePhase = quantizedLens.ripplePhase,
+                            rippleStrength = quantizedLens.rippleStrength,
+                            isCircularDroplet = isCircularDroplet
+                        )
+                    } else {
                         drawLiquidGlassPerimeterFallback(
                             density = density,
                             cornerRadiusPx = effectiveCorner,
@@ -1290,7 +1386,9 @@ fun FloatingCapsuleNavigationBar(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val glassCapabilities = remember { LiquidGlassCapabilities.detect() }
+    val glassCapabilities = remember(liquidGlassEnabled) {
+        LiquidGlassCapabilities.detect(retryIfPreviouslyFailed = liquidGlassEnabled)
+    }
     var runtimeAgslFailed by remember(liquidGlassEnabled) { mutableStateOf(false) }
     val effectiveBackdropLayer = if (liquidGlassEnabled) backdropLayer else null
     val effectiveTier = LiquidGlassCapabilities.resolveEffectiveTier(
@@ -1415,12 +1513,12 @@ fun FloatingCapsuleNavigationBar(
         !liquidGlassEnabled && glass.isAmoled -> Color(0xF511141B)
         !liquidGlassEnabled && isDark -> Color(0xF5161B24)
         !liquidGlassEnabled -> glass.navBarSurface
-        hasLiveBlur && glass.isAmoled -> Color(0x6206080D)
-        hasLiveBlur && isDark -> Color(0x52090D14)
-        hasLiveBlur -> Color(0x7CF1F5FA)
-        glass.isAmoled -> Color(0xC2090C12)
-        isDark -> Color(0xB20E131C)
-        else -> Color(0xCEF1F5FA)
+        hasLiveBlur && glass.isAmoled -> Color(0x38080B12)
+        hasLiveBlur && isDark -> Color(0x2E0B1018)
+        hasLiveBlur -> Color(0x4CF1F5FA)
+        glass.isAmoled -> Color(0x8E090D15)
+        isDark -> Color(0x800E131C)
+        else -> Color(0xA6F1F5FA)
     }
     val capsuleBorderBrush = remember(isDark, glass.isAmoled) {
         liquidGlassBorderBrush(isDark = isDark, isAmoled = glass.isAmoled)
@@ -2408,12 +2506,12 @@ private fun SwipeClearActionButton(
         !liquidGlassEnabled && glass.isAmoled -> Color(0xF511141B)
         !liquidGlassEnabled && isDark -> Color(0xF5161B24)
         !liquidGlassEnabled -> glass.navBarSurface
-        hasLiveBlur && glass.isAmoled -> Color(0x6207090F)
-        hasLiveBlur && isDark -> Color(0x520B0F17)
-        hasLiveBlur -> Color(0x7CF1F5FA)
-        glass.isAmoled -> Color(0xC20B0E14)
-        isDark -> Color(0xB210151E)
-        else -> Color(0xCEF1F5FA)
+        hasLiveBlur && glass.isAmoled -> Color(0x38080C14)
+        hasLiveBlur && isDark -> Color(0x2E0B1018)
+        hasLiveBlur -> Color(0x4CF1F5FA)
+        glass.isAmoled -> Color(0x8E0B0E16)
+        isDark -> Color(0x8010151E)
+        else -> Color(0xA6F1F5FA)
     }
     val borderBrush = remember(isDark, liquidAccent) {
         Brush.verticalGradient(

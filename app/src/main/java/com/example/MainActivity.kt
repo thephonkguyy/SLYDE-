@@ -665,9 +665,13 @@ private fun SlydeFixRoot(
     val navigateToTab: (BottomNavTab) -> Unit = { tab ->
         SlydeNavigator.navigateToTab(navController, tab.route)
     }
-    val supportsNavBackdropBlur = settings.liquidGlassEnabled && LiquidGlassCapabilities.supportsLiveBackdropBlur()
+    val supportsNavBackdropBlur = remember(settings.liquidGlassEnabled) {
+        settings.liquidGlassEnabled &&
+            LiquidGlassCapabilities.supportsLiveBackdropBlur(retryIfPreviouslyFailed = true)
+    }
     val navBackdropLayer = if (supportsNavBackdropBlur) rememberGraphicsLayer() else null
     val navBackdropState = remember { BackdropLayerState() }
+    var loggedBackdropError by remember { mutableStateOf(false) }
     var navBackdropOriginInRoot by remember { mutableStateOf(Offset.Unspecified) }
     val rootLifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(navBackdropLayer, rootLifecycleOwner) {
@@ -851,8 +855,12 @@ private fun SlydeFixRoot(
                                             this@drawWithContent.drawContent()
                                         }
                                         recordedOk = true
-                                    } catch (_: Throwable) {
+                                    } catch (err: Throwable) {
                                         navBackdropState.isReady = false
+                                        if (!loggedBackdropError) {
+                                            loggedBackdropError = true
+                                            android.util.Log.w("LiquidGlass", "navBackdropLayer.record failed", err)
+                                        }
                                     } finally {
                                         navBackdropState.isRecording = false
                                     }
@@ -862,8 +870,12 @@ private fun SlydeFixRoot(
                                             navBackdropState.isReady =
                                                 navBackdropLayer.size.width > 0 &&
                                                     navBackdropLayer.size.height > 0
-                                        } catch (_: Throwable) {
+                                        } catch (err: Throwable) {
                                             navBackdropState.isReady = false
+                                            if (!loggedBackdropError) {
+                                                loggedBackdropError = true
+                                                android.util.Log.w("LiquidGlass", "navBackdropLayer drawLayer failed", err)
+                                            }
                                             drawContent()
                                         }
                                     } else {

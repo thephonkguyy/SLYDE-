@@ -257,4 +257,47 @@ class LiquidGlassToggleAndModesTest {
         composeTestRule.waitForIdle()
         assertFalse(settingsState.liquidGlassEnabled)
     }
+
+    @Test
+    fun `BackdropLayerState increments readyVersion only on isReady edge transitions`() {
+        val state = BackdropLayerState()
+        assertEquals(0, state.readyVersion)
+        assertFalse(state.isReady)
+
+        // Repeated false writes must not bump readyVersion
+        state.isReady = false
+        assertEquals(0, state.readyVersion)
+
+        // false -> true bumps once
+        state.isReady = true
+        assertEquals(1, state.readyVersion)
+
+        // Repeated true writes must not bump readyVersion (prevents frame loops)
+        state.isReady = true
+        assertEquals(1, state.readyVersion)
+
+        // true -> false (e.g., ON_STOP) bumps once
+        state.reset()
+        assertFalse(state.isReady)
+        assertEquals(2, state.readyVersion)
+
+        // Resuming back to true bumps once
+        state.isReady = true
+        assertEquals(3, state.readyVersion)
+    }
+
+    @Test
+    fun `PreferencesManager restores persisted Liquid Glass state in a fresh instance`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<UniversalFilesApp>()
+        val firstSession = PreferencesManager(context)
+        firstSession.setLiquidGlassEnabled(true)
+
+        val restartedSession = PreferencesManager(context)
+        assertTrue(restartedSession.settingsFlow.first().liquidGlassEnabled)
+
+        restartedSession.setLiquidGlassEnabled(false)
+        val afterDisableRestart = PreferencesManager(context)
+        assertFalse(afterDisableRestart.settingsFlow.first().liquidGlassEnabled)
+    }
 }
+
