@@ -635,6 +635,9 @@ private fun SelectionLensDisc(
     motionDirProvider: () -> Float,
     isDirectDragging: Boolean,
     lensRimAlpha: Float,
+    effectiveTier: LiquidGlassRenderTier,
+    isUnderRowFallback: Boolean = false,
+    onAgslRuntimeFailure: (() -> Unit)? = null,
     navContentLayer: GraphicsLayer? = null,
     navContentState: BackdropLayerState? = null,
     modifier: Modifier = Modifier
@@ -642,12 +645,17 @@ private fun SelectionLensDisc(
     val density = LocalDensity.current
     var discSize by remember { mutableStateOf(IntSize.Zero) }
 
-    val hasLiveBackdrop = backdropLayer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val isApi33Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val hasLiveIconLayer = navContentLayer != null && isApi33Plus
+    val supportsLiveBackdrop = backdropLayer != null &&
+        (effectiveTier == LiquidGlassRenderTier.AGSL_SHADER ||
+            effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR) &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val useAgslShader = effectiveTier == LiquidGlassRenderTier.AGSL_SHADER &&
+        supportsLiveBackdrop &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val hasLiveIconLayer = navContentLayer != null && useAgslShader && !isUnderRowFallback
 
     // Micro-blur (2.dp on API 33+): razor-clear optical magnifying lens, sharper than the bar
-    val discBlurPx = with(density) { (if (isApi33Plus) 2.0.dp else 3.5.dp).toPx() }.safeFinite(0f)
+    val discBlurPx = with(density) { (if (useAgslShader) 2.0.dp else 3.5.dp).toPx() }.safeFinite(0f)
     val rimPx = with(density) { 10.5.dp.toPx() }.safeFinite(1f)
     val edgeRefractPx = with(density) { 6.2.dp.toPx() }.safeFinite(0f)
     val chromaPx = with(density) { 0.92.dp.toPx() }.safeFinite(0f)
@@ -656,31 +664,31 @@ private fun SelectionLensDisc(
     // Match Compose Modifier.padding(vertical = 2.dp) integer layout rounding exactly on fractional DPI phones
     val innerPadTopPx = with(density) { 2.dp.roundToPx().toFloat() }.safeFinite(0f)
 
-    val cachedDiscBlur = remember(hasLiveBackdrop, discBlurPx) {
-        if (!hasLiveBackdrop || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+    val cachedDiscBlur = remember(supportsLiveBackdrop, discBlurPx) {
+        if (!supportsLiveBackdrop || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             null
         } else {
             LiquidGlassRenderEffectApi31.createBlur(discBlurPx)
         }
     }
-    val cachedDiscShader = remember(hasLiveBackdrop) {
-        if (!hasLiveBackdrop || !isApi33Plus) {
+    val cachedDiscShader = remember(useAgslShader) {
+        if (!useAgslShader || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             null
         } else {
             LiquidGlassOpticalShaderApi33.compileSelectionDiscShader()
         }
     }
     val cachedDiscIconShader = remember(hasLiveIconLayer) {
-        if (!hasLiveIconLayer || !isApi33Plus) {
+        if (!hasLiveIconLayer || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             null
         } else {
             LiquidGlassOpticalShaderApi33.compileSelectionDiscShader()
         }
     }
-    val cachedDiscApi31Effect = remember(cachedDiscBlur, cachedDiscShader) {
+    val cachedDiscApi31Effect = remember(cachedDiscBlur, cachedDiscShader, useAgslShader) {
         if (cachedDiscBlur == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             null
-        } else if (isApi33Plus && cachedDiscShader != null) {
+        } else if (useAgslShader && cachedDiscShader != null) {
             // Only allocate vibrance fallback on API 33+ if shader compilation failed
             null
         } else {
@@ -711,11 +719,12 @@ private fun SelectionLensDisc(
         liquidAccent,
         rimPx,
         edgeRefractPx,
-        chromaPx
+        chromaPx,
+        useAgslShader
     ) {
         if (cachedDiscBlur == null || discSize.width <= 0 || discSize.height <= 0) {
             null
-        } else if (isApi33Plus && cachedDiscShader != null) {
+        } else if (useAgslShader && cachedDiscShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             LiquidGlassOpticalShaderApi33.buildSelectionDiscLensEffect(
                 blurHandle = cachedDiscBlur,
                 shaderHandle = cachedDiscShader,
@@ -747,9 +756,12 @@ private fun SelectionLensDisc(
         liquidAccent,
         rimPx,
         iconEdgeRefractPx,
-        iconChromaPx
+        iconChromaPx,
+        hasLiveIconLayer
     ) {
-        if (!isApi33Plus || cachedDiscIconShader == null || discSize.width <= 0 || discSize.height <= 0) {
+        if (!hasLiveIconLayer || cachedDiscIconShader == null || discSize.width <= 0 || discSize.height <= 0 ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+        ) {
             null
         } else {
             LiquidGlassOpticalShaderApi33.buildSelectionDiscIconLensEffect(
@@ -767,9 +779,20 @@ private fun SelectionLensDisc(
         }
     }
 
+    // If AGSL shader compilation/effect creation failed on an API 33+ device, notify parent
+    // immediately so the safe unoccluded two-pass layout takes over cleanly.
+    val agslUnavailableAtRuntime = useAgslShader && !isUnderRowFallback &&
+        discSize.width > 0 && discSize.height > 0 &&
+        (cachedDiscShader == null || cachedDiscIconShader == null || discIconRenderEffect == null)
+    LaunchedEffect(agslUnavailableAtRuntime) {
+        if (agslUnavailableAtRuntime) {
+            onAgslRuntimeFailure?.invoke()
+        }
+    }
+
     val transparentTint = when {
-        hasLiveBackdrop && isDark -> Color(0x280B1018)
-        hasLiveBackdrop -> Color(0x36FFFFFF)
+        supportsLiveBackdrop && isDark -> Color(0x280B1018)
+        supportsLiveBackdrop -> Color(0x36FFFFFF)
         isDark -> Color(0x2E162230)
         else -> Color(0x52FFFFFF)
     }
@@ -798,8 +821,8 @@ private fun SelectionLensDisc(
             .clip(CircleShape)
             .testTag("nav_selection_indicator")
     ) {
-        // Layer 1 & 2: Pixel-locked live backdrop magnification + curved water-meniscus shader
-        if (backdropLayer != null) {
+        // Layer 1 & 2: Pixel-locked live backdrop magnification + curved water-meniscus shader (or RenderEffect blur + optical zoom)
+        if (supportsLiveBackdrop && backdropLayer != null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -819,13 +842,20 @@ private fun SelectionLensDisc(
                         val discYInRoot = containerOrigin.y + innerPadTopPx
                         // Counter-scale around the same pivot as the parent droplet stretch so the
                         // sampled backdrop stays 1:1 pixel-aligned with the real screen during motion.
+                        // On RenderEffect-only tier (API 31–32 / shader fallback), apply subtle 1.045x
+                        // optical magnification directly so the lens still magnifies behind the glass.
                         val speed = motionSpeedProvider().safeFinite(0f).coerceIn(0f, 1f)
                         val dir = motionDirProvider().safeFinite(0f).coerceIn(-1f, 1f)
                         val stretchX = (1f + speed * 0.14f).coerceAtLeast(1f)
                         val squashY = (1f / sqrt(stretchX)).safeFinite(1f).coerceAtLeast(0.5f)
                         val pivotFracX = (0.5f - dir * speed * 0.08f).safeFinite(0.5f).coerceIn(0.36f, 0.64f)
                         val pivot = Offset(size.width * pivotFracX, size.height * 0.5f)
-                        scale(scaleX = 1f / stretchX, scaleY = 1f / squashY, pivot = pivot) {
+                        val fallbackOpticalZoom = if (useAgslShader) 1f else 1.045f
+                        scale(
+                            scaleX = fallbackOpticalZoom / stretchX,
+                            scaleY = fallbackOpticalZoom / squashY,
+                            pivot = pivot
+                        ) {
                             drawBackdropLayerSafely(
                                 backdropLayer = backdropLayer,
                                 backdropState = backdropState,
@@ -838,14 +868,30 @@ private fun SelectionLensDisc(
         }
 
         // Layer 3: Optical base tint & subtle internal depth underneath the crisp refracted icons
+        if (isUnderRowFallback) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        drawSelectionDiscBodyFallback(
+                            isDark = isDark,
+                            liquidAccent = liquidAccent,
+                            isDirectDragging = isDirectDragging,
+                            hasLiveBlurBackdrop = supportsLiveBackdrop
+                        )
+                    }
+            )
+            return@Box
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(transparentTint)
         )
 
-        // Layer 3.5: Real-time sharp icon & label magnification/refraction through the moving lens (API 33+)
-        if (navContentLayer != null && isApi33Plus && discIconRenderEffect != null) {
+        // Layer 3.5: Real-time sharp icon & label magnification/refraction through the moving lens (API 33+ AGSL only)
+        if (navContentLayer != null && hasLiveIconLayer && discIconRenderEffect != null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -920,100 +966,67 @@ private fun SelectionLensDisc(
                         cornerRadius = corner
                     )
 
-                    // Fallback broken curved liquid Fresnel arcs on API < 33 (or when no live backdrop)
-                    if (!isApi33Plus || backdropLayer == null) {
-                        val inset = with(density) { 1.dp.toPx() }
-                        val strokeW = with(density) { 1.25.dp.toPx() }
-                        val arcSize = androidx.compose.ui.geometry.Size(
-                            width = (w - inset * 2f).coerceAtLeast(1f),
-                            height = (h - inset * 2f).coerceAtLeast(1f)
-                        )
-                        // Upper-left primary meniscus highlight arc
-                        drawArc(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color.White.copy(alpha = if (isDark) 0.34f else 0.62f),
-                                    Color.Transparent
-                                )
-                            ),
-                            startAngle = 205f,
-                            sweepAngle = 110f,
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = arcSize,
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                width = strokeW,
-                                cap = androidx.compose.ui.graphics.StrokeCap.Round
-                            )
-                        )
-                        // Lower-right soft cyan/teal bounce arc
-                        drawArc(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    liquidAccent.copy(alpha = if (isDark) 0.38f + lensRimAlpha * 0.4f else 0.32f),
-                                    Color.Transparent
-                                )
-                            ),
-                            startAngle = 28f,
-                            sweepAngle = 104f,
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = arcSize,
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                width = strokeW * 0.9f,
-                                cap = androidx.compose.ui.graphics.StrokeCap.Round
-                            )
-                        )
-                    } else {
-                        // Subtle whisper top-left/bottom-right broken hairline reinforcing real glass contour
-                        val inset = with(density) { 0.5.dp.toPx() }
-                        val strokeW = with(density) { 0.75.dp.toPx() }
-                        val arcSize = androidx.compose.ui.geometry.Size(
-                            width = (w - inset * 2f).coerceAtLeast(1f),
-                            height = (h - inset * 2f).coerceAtLeast(1f)
-                        )
-                        drawArc(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color.White.copy(alpha = if (isDark) 0.24f + lensRimAlpha * 0.35f else 0.46f),
-                                    Color.Transparent
-                                )
-                            ),
-                            startAngle = 212f,
-                            sweepAngle = 92f,
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = arcSize,
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                width = strokeW,
-                                cap = androidx.compose.ui.graphics.StrokeCap.Round
-                            )
-                        )
-                        drawArc(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    liquidAccent.copy(alpha = if (isDark) 0.26f + lensRimAlpha * 0.4f else 0.24f),
-                                    Color.Transparent
-                                )
-                            ),
-                            startAngle = 36f,
-                            sweepAngle = 84f,
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = arcSize,
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                width = strokeW * 0.9f,
-                                cap = androidx.compose.ui.graphics.StrokeCap.Round
-                            )
-                        )
-                    }
+                    drawSelectionDiscRimOverlay(
+                        density = density,
+                        isDark = isDark,
+                        liquidAccent = liquidAccent,
+                        lensRimAlpha = lensRimAlpha,
+                        motionSpeed = motionSpeedProvider().safeFinite(0f).coerceIn(0f, 1f),
+                        useSubtleAgslReinforce = useAgslShader && cachedDiscShader != null
+                    )
                 }
         )
     }
+}
+
+/**
+ * Transparent-center front rim overlay for fallback tiers (API 24–32, software canvas, or
+ * AGSL shader failure). Drawn above the navigation Row so water-drop meniscus, spectral rim,
+ * and broken Fresnel highlights wrap over the lens perimeter without ever obscuring icons.
+ */
+@Composable
+private fun SelectionLensDiscFrontOverlay(
+    indicatorWidthDp: androidx.compose.ui.unit.Dp,
+    isDark: Boolean,
+    liquidAccent: Color,
+    clampedXProvider: () -> Float,
+    motionSpeedProvider: () -> Float,
+    motionDirProvider: () -> Float,
+    lensRimAlpha: Float,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    Box(
+        modifier = modifier
+            .width(indicatorWidthDp)
+            .fillMaxHeight()
+            .padding(vertical = 2.dp)
+            .graphicsLayer {
+                val clampedX = clampedXProvider().safeFinite(0f)
+                val speed = motionSpeedProvider().safeFinite(0f).coerceIn(0f, 1f)
+                val dir = motionDirProvider().safeFinite(0f).coerceIn(-1f, 1f)
+                val stretchX = (1f + speed * 0.14f).coerceAtLeast(1f)
+                val squashY = (1f / sqrt(stretchX)).safeFinite(1f)
+                translationX = clampedX
+                scaleX = stretchX
+                scaleY = squashY
+                transformOrigin = TransformOrigin(
+                    pivotFractionX = (0.5f - dir * speed * 0.08f).safeFinite(0.5f).coerceIn(0.36f, 0.64f),
+                    pivotFractionY = 0.5f
+                )
+            }
+            .clip(CircleShape)
+            .drawBehind {
+                drawSelectionDiscRimOverlay(
+                    density = density,
+                    isDark = isDark,
+                    liquidAccent = liquidAccent,
+                    lensRimAlpha = lensRimAlpha,
+                    motionSpeed = motionSpeedProvider().safeFinite(0f).coerceIn(0f, 1f),
+                    useSubtleAgslReinforce = false
+                )
+            }
+    )
 }
 
 @Composable
@@ -1027,6 +1040,7 @@ private fun LiquidGlassBackdropLayer(
     backdropState: BackdropLayerState?,
     backdropOriginInRoot: (() -> Offset)?,
     lensStateProvider: (IntSize) -> PerimeterLensState,
+    effectiveTier: LiquidGlassRenderTier = LiquidGlassCapabilities.detect().tier,
     modifier: Modifier = Modifier,
     isCircularDroplet: Boolean = false,
     accentWashColor: Color? = null
@@ -1036,35 +1050,40 @@ private fun LiquidGlassBackdropLayer(
     var surfaceOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var hasSurfacePositioned by remember { mutableStateOf(false) }
 
-    val hasLiveBackdrop = backdropLayer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val isApi33Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val supportsLiveBackdrop = backdropLayer != null &&
+        (effectiveTier == LiquidGlassRenderTier.AGSL_SHADER ||
+            effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR) &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val useAgslShader = effectiveTier == LiquidGlassRenderTier.AGSL_SHADER &&
+        supportsLiveBackdrop &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
     // Crisp 6.5.dp blur on API 33+ lets optical magnification & edge bending read clearly;
     // slightly softer 10.5.dp fallback blur on API 31–32 without shader optics.
-    val blurRadiusPx = with(density) { (if (isApi33Plus) 6.5.dp else 10.5.dp).toPx() }.safeFinite(0f)
+    val blurRadiusPx = with(density) { (if (useAgslShader) 6.5.dp else 10.5.dp).toPx() }.safeFinite(0f)
     val rimPx = with(density) { (if (isCircularDroplet) 11.dp else 13.dp).toPx() }.safeFinite(1f)
     val rimRefractionPx = with(density) { (if (isCircularDroplet) 5.5.dp else 6.8.dp).toPx() }.safeFinite(0f)
     val rimChromaPx = with(density) { 0.85.dp.toPx() }.safeFinite(0f)
 
     // Cache Gaussian blur RenderEffect and compiled RuntimeShader once
-    val cachedBlurEffect = remember(hasLiveBackdrop, blurRadiusPx) {
-        if (!hasLiveBackdrop || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+    val cachedBlurEffect = remember(supportsLiveBackdrop, blurRadiusPx) {
+        if (!supportsLiveBackdrop || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             null
         } else {
             LiquidGlassRenderEffectApi31.createBlur(blurRadiusPx)
         }
     }
-    val cachedShader = remember(hasLiveBackdrop) {
-        if (!hasLiveBackdrop || !isApi33Plus) {
+    val cachedShader = remember(useAgslShader) {
+        if (!useAgslShader || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             null
         } else {
             LiquidGlassOpticalShaderApi33.compilePerimeterLensShader()
         }
     }
-    val cachedFallbackEffect = remember(cachedBlurEffect, cachedShader) {
+    val cachedFallbackEffect = remember(cachedBlurEffect, cachedShader, useAgslShader) {
         if (cachedBlurEffect == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             null
-        } else if (isApi33Plus && cachedShader != null) {
+        } else if (useAgslShader && cachedShader != null) {
             null
         } else {
             LiquidGlassRenderEffectApi31.createVibranceBlurChain(cachedBlurEffect, 1.10f)
@@ -1099,11 +1118,12 @@ private fun LiquidGlassBackdropLayer(
         isDark,
         rimPx,
         rimRefractionPx,
-        rimChromaPx
+        rimChromaPx,
+        useAgslShader
     ) {
         if (cachedBlurEffect == null || surfaceSize.width <= 0 || surfaceSize.height <= 0) {
             null
-        } else if (isApi33Plus && cachedShader != null) {
+        } else if (useAgslShader && cachedShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             // Clamp corner radius to the actual laid-out half-dimension so SDF matches Compose clip on every DPI
             val effectiveCornerPx = minOf(
                 cornerRadiusPx,
@@ -1134,6 +1154,8 @@ private fun LiquidGlassBackdropLayer(
         }
     }
 
+    val isUsingActiveAgsl = useAgslShader && cachedShader != null && composeRenderEffect != null
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -1150,7 +1172,7 @@ private fun LiquidGlassBackdropLayer(
             .clip(shape)
     ) {
         // Layer 1: Live optically magnified + edge-refracted backdrop (isolated from crisp icons/text)
-        if (backdropLayer != null) {
+        if (supportsLiveBackdrop && backdropLayer != null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1192,29 +1214,19 @@ private fun LiquidGlassBackdropLayer(
                             cornerRadius = corner
                         )
                     }
-                    // Subtle optical curved edge highlights only on the very top & bottom rim lips
-                    if (!isApi33Plus || backdropLayer == null) {
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = if (isDark) 0.11f else 0.34f),
-                                    Color.Transparent
-                                ),
-                                startY = 0f,
-                                endY = size.height * 0.16f
-                            ),
-                            cornerRadius = corner
-                        )
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color.White.copy(alpha = if (isDark) 0.06f else 0.18f)
-                                ),
-                                startY = size.height * 0.84f,
-                                endY = size.height
-                            ),
-                            cornerRadius = corner
+                    // Full custom Canvas optical meniscus, focal swell, chromatic rim, Fresnel highlights,
+                    // and traveling perimeter ripple whenever AGSL RuntimeShader is not active.
+                    if (!isUsingActiveAgsl) {
+                        drawLiquidGlassPerimeterFallback(
+                            density = density,
+                            cornerRadiusPx = effectiveCorner,
+                            isDark = isDark,
+                            focusX = quantizedLens.focusX,
+                            focusMagStrength = quantizedLens.focusMagStrength,
+                            rippleOriginX = quantizedLens.rippleOriginX,
+                            ripplePhase = quantizedLens.ripplePhase,
+                            rippleStrength = quantizedLens.rippleStrength,
+                            isCircularDroplet = isCircularDroplet
                         )
                     }
                 }
@@ -1278,8 +1290,15 @@ fun FloatingCapsuleNavigationBar(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val isApi33Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val glassCapabilities = remember { LiquidGlassCapabilities.detect() }
+    var runtimeAgslFailed by remember(liquidGlassEnabled) { mutableStateOf(false) }
     val effectiveBackdropLayer = if (liquidGlassEnabled) backdropLayer else null
+    val effectiveTier = LiquidGlassCapabilities.resolveEffectiveTier(
+        baseTier = glassCapabilities.tier,
+        hasLiveBackdrop = effectiveBackdropLayer != null,
+        runtimeAgslFailed = runtimeAgslFailed
+    )
+    val isAgslActiveTier = effectiveTier == LiquidGlassRenderTier.AGSL_SHADER
     val effectiveLiquidMotion = liquidGlassEnabled && animationsEnabled
 
     val clampedSelected = selectedIndex.coerceIn(0, tabs.lastIndex)
@@ -1382,13 +1401,16 @@ fun FloatingCapsuleNavigationBar(
     val isDark = backdropBaseColor.let {
         (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.5f
     }
-    val hasLiveBlur = effectiveBackdropLayer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val hasLiveBlur = effectiveBackdropLayer != null &&
+        (effectiveTier == LiquidGlassRenderTier.AGSL_SHADER ||
+            effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR)
     val primaryColor = MaterialTheme.colorScheme.primary
     val liquidAccent = remember(primaryColor, isDark) {
         resolveLiquidAccent(primaryColor, isDark)
     }
 
-    // Transparent optical glass when Liquid Glass is ON; clean solid surface when OFF (Normal Mode)
+    // Transparent optical glass when Liquid Glass is ON; clean solid surface when OFF (Normal Mode).
+    // Canvas optical fallback (API 24–30) stays genuinely translucent rather than opaque.
     val capsuleFill = when {
         !liquidGlassEnabled && glass.isAmoled -> Color(0xF511141B)
         !liquidGlassEnabled && isDark -> Color(0xF5161B24)
@@ -1396,9 +1418,9 @@ fun FloatingCapsuleNavigationBar(
         hasLiveBlur && glass.isAmoled -> Color(0x6206080D)
         hasLiveBlur && isDark -> Color(0x52090D14)
         hasLiveBlur -> Color(0x7CF1F5FA)
-        glass.isAmoled -> Color(0xE60B0D12)
-        isDark -> Color(0xD610141C)
-        else -> glass.navBarSurface.copy(alpha = 0.88f)
+        glass.isAmoled -> Color(0xC2090C12)
+        isDark -> Color(0xB20E131C)
+        else -> Color(0xCEF1F5FA)
     }
     val capsuleBorderBrush = remember(isDark, glass.isAmoled) {
         liquidGlassBorderBrush(isDark = isDark, isAmoled = glass.isAmoled)
@@ -1408,8 +1430,9 @@ fun FloatingCapsuleNavigationBar(
     val inactiveContentColor = primaryColor.copy(
         alpha = if (isDark) 0.56f else 0.52f
     )
-    // Optional offscreen layer for real-time sharp icon refraction inside the moving disc (API 33+, Liquid Glass ON only)
-    val navContentLayer = if (liquidGlassEnabled && isApi33Plus) rememberGraphicsLayer() else null
+    // Optional offscreen layer for real-time sharp icon refraction inside the moving disc (API 33+ AGSL only)
+    val navContentLayer = if (liquidGlassEnabled && isAgslActiveTier) rememberGraphicsLayer() else null
+    val useAgslCutoutPath = liquidGlassEnabled && isAgslActiveTier && navContentLayer != null
     val navContentState = remember { BackdropLayerState() }
     val discCutoutPath = remember { Path() }
     // Match Compose Modifier.padding(vertical = 2.dp) integer layout rounding exactly on fractional DPI phones
@@ -1535,6 +1558,7 @@ fun FloatingCapsuleNavigationBar(
                         backdropLayer = effectiveBackdropLayer,
                         backdropState = backdropState,
                         backdropOriginInRoot = backdropOriginInRoot,
+                        effectiveTier = effectiveTier,
                         lensStateProvider = { surfaceSize ->
                             val maxIndX = (innerContainerWidthPx - trackedIndicatorWidthPx).coerceAtLeast(0f)
                             val clampedX = CapsuleGestureMath.clampIndicatorX(
@@ -1973,14 +1997,45 @@ fun FloatingCapsuleNavigationBar(
                             )
                         }
 
-                        // Five destinations rendered cleanly. In Liquid Glass Mode on API 33+,
+                        // On RenderEffect/Canvas fallback tiers (API 24–32, software canvas, or AGSL failure),
+                        // render the translucent/blurred+magnified disc BODY under the Row so active icons
+                        // stay razor-sharp and are NEVER covered by an opaque backdrop sample.
+                        if (liquidGlassEnabled && !useAgslCutoutPath) {
+                            SelectionLensDisc(
+                                indicatorWidthDp = indicatorWidthDp,
+                                isDark = isDark,
+                                liquidAccent = liquidAccent,
+                                backdropBaseColor = backdropBaseColor,
+                                backdropLayer = effectiveBackdropLayer,
+                                backdropState = backdropState,
+                                backdropOriginInRoot = backdropOriginInRoot,
+                                innerContainerOriginInRoot = { innerContainerOriginInRoot },
+                                hasInnerContainerPositioned = { hasInnerContainerPositioned },
+                                clampedXProvider = {
+                                    CapsuleGestureMath.clampIndicatorX(
+                                        currentIndicatorX(),
+                                        minIndicatorX,
+                                        maxIndicatorX
+                                    )
+                                },
+                                motionSpeedProvider = ::currentMotionSpeedNorm,
+                                motionDirProvider = ::currentMotionDirection,
+                                isDirectDragging = isDirectDragging,
+                                lensRimAlpha = lensRimAlpha,
+                                effectiveTier = effectiveTier,
+                                isUnderRowFallback = true,
+                                onAgslRuntimeFailure = { runtimeAgslFailed = true }
+                            )
+                        }
+
+                        // Five destinations rendered cleanly. In Liquid Glass Mode on API 33+ AGSL,
                         // the Row is recorded into navContentLayer and clipped out under the moving
                         // lens disc so the exact icon & label pixels refract sharply through the lens.
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(
-                                    if (navContentLayer != null && isApi33Plus) {
+                                    if (useAgslCutoutPath && navContentLayer != null) {
                                         Modifier.drawWithContent {
                                             val canRecord = !navContentLayer.isReleased &&
                                                 !navContentState.isRecording &&
@@ -2199,9 +2254,11 @@ fun FloatingCapsuleNavigationBar(
                             }
                         }
 
-                        // SINGLE precision-crafted Liquid Glass magnifying lens centerpiece (renders over Row
-                        // when Liquid Glass is ON so the exact icons underneath magnify & refract through the lens)
-                        if (liquidGlassEnabled) {
+                        // SINGLE precision-crafted Liquid Glass magnifying lens centerpiece:
+                        // - On API 33+ AGSL: renders over Row with sharp navContentLayer icon refraction.
+                        // - On API 24–32 / shader-failure fallback: renders transparent-center water-drop rim
+                        //   and Fresnel overlay over Row while the lens body sits cleanly beneath Row.
+                        if (liquidGlassEnabled && useAgslCutoutPath) {
                             SelectionLensDisc(
                                 indicatorWidthDp = indicatorWidthDp,
                                 isDark = isDark,
@@ -2223,8 +2280,27 @@ fun FloatingCapsuleNavigationBar(
                                 motionDirProvider = ::currentMotionDirection,
                                 isDirectDragging = isDirectDragging,
                                 lensRimAlpha = lensRimAlpha,
+                                effectiveTier = effectiveTier,
+                                isUnderRowFallback = false,
+                                onAgslRuntimeFailure = { runtimeAgslFailed = true },
                                 navContentLayer = navContentLayer,
                                 navContentState = navContentState
+                            )
+                        } else if (liquidGlassEnabled) {
+                            SelectionLensDiscFrontOverlay(
+                                indicatorWidthDp = indicatorWidthDp,
+                                isDark = isDark,
+                                liquidAccent = liquidAccent,
+                                clampedXProvider = {
+                                    CapsuleGestureMath.clampIndicatorX(
+                                        currentIndicatorX(),
+                                        minIndicatorX,
+                                        maxIndicatorX
+                                    )
+                                },
+                                motionSpeedProvider = ::currentMotionSpeedNorm,
+                                motionDirProvider = ::currentMotionDirection,
+                                lensRimAlpha = lensRimAlpha
                             )
                         }
                     }
@@ -2241,6 +2317,7 @@ fun FloatingCapsuleNavigationBar(
                 backdropLayer = effectiveBackdropLayer,
                 backdropState = backdropState,
                 backdropOriginInRoot = backdropOriginInRoot,
+                effectiveTier = effectiveTier,
                 onClick = onSwipeClearClick
             )
         }
@@ -2257,6 +2334,7 @@ private fun SwipeClearActionButton(
     backdropLayer: GraphicsLayer?,
     backdropState: BackdropLayerState?,
     backdropOriginInRoot: (() -> Offset)?,
+    effectiveTier: LiquidGlassRenderTier = LiquidGlassCapabilities.detect().tier,
     onClick: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
@@ -2269,7 +2347,9 @@ private fun SwipeClearActionButton(
     val isDark = backdropBaseColor.let {
         (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.5f
     }
-    val hasLiveBlur = liquidGlassEnabled && backdropLayer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val hasLiveBlur = liquidGlassEnabled && backdropLayer != null &&
+        (effectiveTier == LiquidGlassRenderTier.AGSL_SHADER ||
+            effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR)
     val cornerPx = with(density) { (SWIPE_CLEAR_SIZE / 2).toPx() }
     val effectiveLiquidMotion = liquidGlassEnabled && animationsEnabled
 
@@ -2331,9 +2411,9 @@ private fun SwipeClearActionButton(
         hasLiveBlur && glass.isAmoled -> Color(0x6207090F)
         hasLiveBlur && isDark -> Color(0x520B0F17)
         hasLiveBlur -> Color(0x7CF1F5FA)
-        glass.isAmoled -> Color(0xE60D0F16)
-        isDark -> Color(0xD612161F)
-        else -> glass.navBarSurface.copy(alpha = 0.88f)
+        glass.isAmoled -> Color(0xC20B0E14)
+        isDark -> Color(0xB210151E)
+        else -> Color(0xCEF1F5FA)
     }
     val borderBrush = remember(isDark, liquidAccent) {
         Brush.verticalGradient(
@@ -2408,6 +2488,7 @@ private fun SwipeClearActionButton(
                 backdropLayer = backdropLayer,
                 backdropState = backdropState,
                 backdropOriginInRoot = backdropOriginInRoot,
+                effectiveTier = effectiveTier,
                 isCircularDroplet = true,
                 accentWashColor = liquidAccent.copy(
                     alpha = if (isDark) 0.08f + 0.08f * pressProgress else 0.06f + 0.06f * pressProgress

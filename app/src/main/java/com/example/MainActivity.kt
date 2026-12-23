@@ -109,6 +109,7 @@ import com.example.ui.components.DeletionConfirmDialog
 import com.example.ui.components.FileInfoSheet
 import com.example.ui.components.BackdropLayerState
 import com.example.ui.components.FloatingCapsuleNavigationBar
+import com.example.ui.components.LiquidGlassCapabilities
 import com.example.ui.components.FolderPickerDialog
 import com.example.data.system.DisplayRefreshRateHelper
 import com.example.ui.components.LocalAnimationsEnabled
@@ -664,7 +665,7 @@ private fun SlydeFixRoot(
     val navigateToTab: (BottomNavTab) -> Unit = { tab ->
         SlydeNavigator.navigateToTab(navController, tab.route)
     }
-    val supportsNavBackdropBlur = settings.liquidGlassEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val supportsNavBackdropBlur = settings.liquidGlassEnabled && LiquidGlassCapabilities.supportsLiveBackdropBlur()
     val navBackdropLayer = if (supportsNavBackdropBlur) rememberGraphicsLayer() else null
     val navBackdropState = remember { BackdropLayerState() }
     var navBackdropOriginInRoot by remember { mutableStateOf(Offset.Unspecified) }
