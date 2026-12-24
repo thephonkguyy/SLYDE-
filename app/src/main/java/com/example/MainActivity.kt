@@ -1605,7 +1605,8 @@ private fun SlydeFixRoot(
                         skipNextViewerExitAnim = true
                         viewModel.closeViewer()
                     },
-                    openingTarget = openingThumb
+                    openingTarget = openingThumb,
+                    liquidGlassEnabled = settings.liquidGlassEnabled
                 )
                 }
                 is ActiveViewer.VideoPlayer -> {

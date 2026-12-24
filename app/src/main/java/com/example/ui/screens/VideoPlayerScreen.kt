@@ -160,7 +160,13 @@ import com.example.model.AppSettings
 import com.example.model.FileFormatUtils
 import com.example.model.FileItem
 import com.example.model.PlaybackSource
+import com.example.ui.components.LiquidGlassCircularControlButton
+import com.example.ui.components.LiquidGlassLensIconButton
+import com.example.ui.components.LiquidGlassMediaPanel
+import com.example.ui.components.LiquidGlassPillActionChip
 import com.example.ui.components.LocalSlydeMotion
+import com.example.ui.components.recordLiquidGlassBackdrop
+import com.example.ui.components.rememberLiquidGlassMediaBackdrop
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -262,6 +268,8 @@ fun VideoPlayerScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val showExternalActions = playbackSource == PlaybackSource.EXTERNAL
+    val liquidGlassEnabled = settings.liquidGlassEnabled
+    val videoBackdrop = rememberLiquidGlassMediaBackdrop(enabled = liquidGlassEnabled)
 
     val currentIndex = remember(playlistItems, item.uri) {
         playlistItems.indexOfFirst { it.uri == item.uri }.takeIf { it >= 0 } ?: 0
@@ -786,6 +794,15 @@ fun VideoPlayerScreen(
             .clipToBounds()
             .testTag("video_player_screen")
     ) {
+        // Backdrop recorder wraps the TextureView-backed media layer at 1:1 root coordinates so
+        // live video frames refract smoothly through the floating Liquid Glass controls.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .let { base ->
+                    if (liquidGlassEnabled) base.recordLiquidGlassBackdrop(videoBackdrop) else base
+                }
+        ) {
         // Shared opening/closing media layer: holds exact thumbnail continuity until ExoPlayer
         // renders its first frame and contracts seamlessly back to the thumbnail on close.
         Box(
@@ -852,6 +869,7 @@ fun VideoPlayerScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+        }
         }
 
         // Tap, pinch-to-zoom (NaN-safe), and axis-locked vertical swipe gesture layer (smooth volume & brightness)
@@ -1187,10 +1205,15 @@ fun VideoPlayerScreen(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 // Floating Top Pill
-                Surface(
+                LiquidGlassMediaPanel(
+                    liquidGlassEnabled = liquidGlassEnabled,
+                    backdrop = videoBackdrop,
                     shape = RoundedCornerShape(24.dp),
-                    color = Color.Black.copy(alpha = 0.58f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    cornerRadius = 24.dp,
+                    normalColor = Color.Black.copy(alpha = 0.58f),
+                    normalBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    normalShadowElevation = 0.dp,
+                    glassShadowElevation = 12.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
@@ -1198,10 +1221,16 @@ fun VideoPlayerScreen(
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = exitPlayer) {
+                        LiquidGlassLensIconButton(
+                            onClick = exitPlayer,
+                            liquidGlassEnabled = liquidGlassEnabled,
+                            backdrop = videoBackdrop
+                        ) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
                         }
                         Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
@@ -1228,12 +1257,17 @@ fun VideoPlayerScreen(
                             )
                         }
                         if (showBrowseButton) {
-                            IconButton(onClick = onPickAnotherFile, modifier = Modifier.testTag("video_browse_file_button")) {
+                            LiquidGlassLensIconButton(
+                                onClick = onPickAnotherFile,
+                                liquidGlassEnabled = liquidGlassEnabled,
+                                backdrop = videoBackdrop,
+                                modifier = Modifier.testTag("video_browse_file_button")
+                            ) {
                                 Icon(Icons.Outlined.FolderOpen, contentDescription = "Open another file", tint = Color.White)
                             }
                         }
                         if (supportsPip) {
-                            IconButton(
+                            LiquidGlassLensIconButton(
                                 onClick = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
                                         val w = exoPlayer.videoSize.width.takeIf { it > 0 } ?: 16
@@ -1247,28 +1281,34 @@ fun VideoPlayerScreen(
                                         }
                                     }
                                 },
+                                liquidGlassEnabled = liquidGlassEnabled,
+                                backdrop = videoBackdrop,
                                 modifier = Modifier.testTag("video_pip_button")
                             ) {
                                 Icon(Icons.Outlined.PictureInPictureAlt, contentDescription = "Picture in Picture", tint = Color.White)
                             }
                         }
-                        IconButton(onClick = {
-                            val extras = buildMap {
-                                val vFmt = exoPlayer.videoFormat
-                                if (vFmt != null) {
-                                    vFmt.sampleMimeType?.let { put("Video codec", it) }
-                                    if (vFmt.frameRate > 0) put("Frame rate", "${vFmt.frameRate.toInt()} fps")
-                                    if (vFmt.bitrate > 0) put("Video bitrate", "${vFmt.bitrate / 1000} kbps")
-                                    if (vFmt.width > 0) put("Decoded resolution", "${vFmt.width}×${vFmt.height}")
+                        LiquidGlassLensIconButton(
+                            onClick = {
+                                val extras = buildMap {
+                                    val vFmt = exoPlayer.videoFormat
+                                    if (vFmt != null) {
+                                        vFmt.sampleMimeType?.let { put("Video codec", it) }
+                                        if (vFmt.frameRate > 0) put("Frame rate", "${vFmt.frameRate.toInt()} fps")
+                                        if (vFmt.bitrate > 0) put("Video bitrate", "${vFmt.bitrate / 1000} kbps")
+                                        if (vFmt.width > 0) put("Decoded resolution", "${vFmt.width}×${vFmt.height}")
+                                    }
+                                    exoPlayer.audioFormat?.let { aFmt ->
+                                        aFmt.sampleMimeType?.let { put("Audio codec", it) }
+                                        if (aFmt.sampleRate > 0) put("Sample rate", "${aFmt.sampleRate} Hz")
+                                        if (aFmt.channelCount > 0) put("Audio channels", "${aFmt.channelCount}")
+                                    }
                                 }
-                                exoPlayer.audioFormat?.let { aFmt ->
-                                    aFmt.sampleMimeType?.let { put("Audio codec", it) }
-                                    if (aFmt.sampleRate > 0) put("Sample rate", "${aFmt.sampleRate} Hz")
-                                    if (aFmt.channelCount > 0) put("Audio channels", "${aFmt.channelCount}")
-                                }
-                            }
-                            onShowInfo(item, extras)
-                        }) {
+                                onShowInfo(item, extras)
+                            },
+                            liquidGlassEnabled = liquidGlassEnabled,
+                            backdrop = videoBackdrop
+                        ) {
                             Icon(Icons.Outlined.Info, contentDescription = "Video metadata", tint = Color.White)
                         }
                     }
@@ -1281,118 +1321,128 @@ fun VideoPlayerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (playlistItems.size > 1) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.52f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            IconButton(
-                                onClick = { if (hasPrev) onSelectItem(playlistItems[currentIndex - 1]) },
-                                enabled = hasPrev
-                            ) {
-                                Icon(
-                                    Icons.Rounded.SkipPrevious,
-                                    contentDescription = "Previous video",
-                                    tint = if (hasPrev) Color.White else Color.White.copy(alpha = 0.35f)
-                                )
-                            }
-                        }
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.52f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                        modifier = Modifier.size(54.dp)
-                    ) {
-                        IconButton(onClick = {
-                            val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
-                            exoPlayer.seekTo(target)
-                            positionMs = target
-                        }) {
-                            Icon(Icons.Rounded.Replay10, contentDescription = "Back 10 seconds", tint = Color.White, modifier = Modifier.size(26.dp))
-                        }
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
-                        modifier = Modifier.size(66.dp)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                if (hasEnded) {
-                                    replayFromStart()
-                                } else if (exoPlayer.isPlaying) {
-                                    exoPlayer.pause()
-                                } else {
-                                    exoPlayer.play()
-                                }
-                            },
-                            modifier = Modifier.testTag(if (hasEnded) "video_replay_button" else "video_play_pause_button")
+                        LiquidGlassCircularControlButton(
+                            onClick = { if (hasPrev) onSelectItem(playlistItems[currentIndex - 1]) },
+                            liquidGlassEnabled = liquidGlassEnabled,
+                            backdrop = videoBackdrop,
+                            size = 48.dp,
+                            normalColor = Color.Black.copy(alpha = 0.52f),
+                            normalBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                            enabled = hasPrev,
+                            contentDescription = "Previous video"
                         ) {
                             Icon(
-                                imageVector = when {
-                                    hasEnded -> Icons.Rounded.Replay
-                                    isPlaying -> Icons.Rounded.Pause
-                                    else -> Icons.Rounded.PlayArrow
-                                },
-                                contentDescription = when {
-                                    hasEnded -> "Replay video"
-                                    isPlaying -> "Pause"
-                                    else -> "Play"
-                                },
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(34.dp)
+                                Icons.Rounded.SkipPrevious,
+                                contentDescription = "Previous video",
+                                tint = if (hasPrev) Color.White else Color.White.copy(alpha = 0.35f)
                             )
                         }
                     }
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.52f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                        modifier = Modifier.size(54.dp)
+                    LiquidGlassCircularControlButton(
+                        onClick = {
+                            val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                            exoPlayer.seekTo(target)
+                            positionMs = target
+                        },
+                        liquidGlassEnabled = liquidGlassEnabled,
+                        backdrop = videoBackdrop,
+                        size = 54.dp,
+                        normalColor = Color.Black.copy(alpha = 0.52f),
+                        normalBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                        contentDescription = "Back 10 seconds"
                     ) {
-                        IconButton(onClick = {
+                        Icon(Icons.Rounded.Replay10, contentDescription = "Back 10 seconds", tint = Color.White, modifier = Modifier.size(26.dp))
+                    }
+                    LiquidGlassCircularControlButton(
+                        onClick = {
+                            if (hasEnded) {
+                                replayFromStart()
+                            } else if (exoPlayer.isPlaying) {
+                                exoPlayer.pause()
+                            } else {
+                                exoPlayer.play()
+                            }
+                        },
+                        liquidGlassEnabled = liquidGlassEnabled,
+                        backdrop = videoBackdrop,
+                        size = 66.dp,
+                        normalColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                        normalBorder = null,
+                        isPrimary = true,
+                        modifier = Modifier.testTag(if (hasEnded) "video_replay_button" else "video_play_pause_button"),
+                        contentDescription = when {
+                            hasEnded -> "Replay video"
+                            isPlaying -> "Pause"
+                            else -> "Play"
+                        }
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                hasEnded -> Icons.Rounded.Replay
+                                isPlaying -> Icons.Rounded.Pause
+                                else -> Icons.Rounded.PlayArrow
+                            },
+                            contentDescription = when {
+                                hasEnded -> "Replay video"
+                                isPlaying -> "Pause"
+                                else -> "Play"
+                            },
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                    LiquidGlassCircularControlButton(
+                        onClick = {
                             val target = (exoPlayer.currentPosition + 10_000L).coerceAtMost(durationMs)
                             exoPlayer.seekTo(target)
                             positionMs = target
-                        }) {
-                            Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10 seconds", tint = Color.White, modifier = Modifier.size(26.dp))
-                        }
+                        },
+                        liquidGlassEnabled = liquidGlassEnabled,
+                        backdrop = videoBackdrop,
+                        size = 54.dp,
+                        normalColor = Color.Black.copy(alpha = 0.52f),
+                        normalBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                        contentDescription = "Forward 10 seconds"
+                    ) {
+                        Icon(Icons.Rounded.Forward10, contentDescription = "Forward 10 seconds", tint = Color.White, modifier = Modifier.size(26.dp))
                     }
                     if (playlistItems.size > 1) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.52f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                            modifier = Modifier.size(48.dp)
+                        LiquidGlassCircularControlButton(
+                            onClick = { if (hasNext) onSelectItem(playlistItems[currentIndex + 1]) },
+                            liquidGlassEnabled = liquidGlassEnabled,
+                            backdrop = videoBackdrop,
+                            size = 48.dp,
+                            normalColor = Color.Black.copy(alpha = 0.52f),
+                            normalBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                            enabled = hasNext,
+                            contentDescription = "Next video"
                         ) {
-                            IconButton(
-                                onClick = { if (hasNext) onSelectItem(playlistItems[currentIndex + 1]) },
-                                enabled = hasNext
-                            ) {
-                                Icon(
-                                    Icons.Rounded.SkipNext,
-                                    contentDescription = "Next video",
-                                    tint = if (hasNext) Color.White else Color.White.copy(alpha = 0.35f)
-                                )
-                            }
+                            Icon(
+                                Icons.Rounded.SkipNext,
+                                contentDescription = "Next video",
+                                tint = if (hasNext) Color.White else Color.White.copy(alpha = 0.35f)
+                            )
                         }
                     }
                 }
 
                 // Bottom Floating Controls Panel
-                Surface(
+                LiquidGlassMediaPanel(
+                    liquidGlassEnabled = liquidGlassEnabled,
+                    backdrop = videoBackdrop,
                     shape = RoundedCornerShape(24.dp),
-                    color = Color.Black.copy(alpha = 0.62f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    cornerRadius = 24.dp,
+                    normalColor = Color.Black.copy(alpha = 0.62f),
+                    normalBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    normalShadowElevation = 0.dp,
+                    glassShadowElevation = 14.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(horizontal = 14.dp, vertical = 14.dp)
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
                         Slider(
                             value = (positionMs.toFloat() / durationMs.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f),
                             onValueChange = { frac ->
@@ -1424,7 +1474,7 @@ fun VideoPlayerScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             val speedLabel = if (playbackSpeed % 1f == 0f) "${playbackSpeed.toInt()}.0x" else "${playbackSpeed}x"
-                            PlayerPillAction(Icons.Outlined.Speed, speedLabel, testTag = "video_speed_button") { showSpeedDialog = true }
+                            PlayerPillAction(Icons.Outlined.Speed, speedLabel, liquidGlassEnabled = liquidGlassEnabled, testTag = "video_speed_button") { showSpeedDialog = true }
                             PlayerPillAction(
                                 icon = when (replayMode) {
                                     VideoReplayMode.PLAY_ONCE -> Icons.Rounded.PlayArrow
@@ -1432,6 +1482,7 @@ fun VideoPlayerScreen(
                                     VideoReplayMode.CONTINUOUS_LOOP -> Icons.Rounded.RepeatOne
                                 },
                                 label = replayMode.label,
+                                liquidGlassEnabled = liquidGlassEnabled,
                                 isActive = replayMode != VideoReplayMode.PLAY_ONCE,
                                 testTag = "video_replay_mode_button"
                             ) {
@@ -1440,34 +1491,44 @@ fun VideoPlayerScreen(
                             PlayerPillAction(
                                 icon = if (replayMode.isLooping) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                                 label = if (replayMode.isLooping) "Loop On" else "Loop",
+                                liquidGlassEnabled = liquidGlassEnabled,
                                 isActive = replayMode.isLooping,
                                 testTag = "video_loop_button"
                             ) {
                                 replayMode = if (replayMode.isLooping) VideoReplayMode.PLAY_ONCE else VideoReplayMode.CONTINUOUS_LOOP
                             }
-                            PlayerPillAction(Icons.Outlined.AspectRatio, aspectMode.label, testTag = "video_aspect_button") {
+                            PlayerPillAction(Icons.Outlined.AspectRatio, aspectMode.label, liquidGlassEnabled = liquidGlassEnabled, testTag = "video_aspect_button") {
                                 val modes = VideoAspectMode.entries
                                 aspectMode = modes[(modes.indexOf(aspectMode) + 1) % modes.size]
                                 videoZoomScale = 1f
                                 videoPanX = 0f
                                 videoPanY = 0f
                             }
-                            PlayerPillAction(Icons.Outlined.Audiotrack, "Audio") { showAudioTrackDialog = true }
-                            PlayerPillAction(Icons.Outlined.ClosedCaption, "Subs") { showSubtitleDialog = true }
+                            PlayerPillAction(Icons.Outlined.Audiotrack, "Audio", liquidGlassEnabled = liquidGlassEnabled) { showAudioTrackDialog = true }
+                            PlayerPillAction(Icons.Outlined.ClosedCaption, "Subs", liquidGlassEnabled = liquidGlassEnabled) { showSubtitleDialog = true }
                             PlayerPillAction(
                                 icon = Icons.Outlined.Headphones,
-                                label = if (allowBackgroundAudio) "BG On" else "BG Off"
+                                label = if (allowBackgroundAudio) "BG On" else "BG Off",
+                                liquidGlassEnabled = liquidGlassEnabled,
+                                isActive = allowBackgroundAudio
                             ) {
                                 allowBackgroundAudio = !allowBackgroundAudio
                             }
-                            PlayerPillAction(Icons.Outlined.ScreenRotation, if (isLandscape) "Portrait" else "Landscape") {
+                            PlayerPillAction(
+                                icon = Icons.Outlined.ScreenRotation,
+                                label = if (isLandscape) "Portrait" else "Landscape",
+                                liquidGlassEnabled = liquidGlassEnabled,
+                                isActive = isLandscape
+                            ) {
                                 isLandscape = !isLandscape
                                 userRequestedLandscape = isLandscape
                                 isFullscreen = isLandscape
                             }
                             PlayerPillAction(
                                 icon = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                label = if (isFullscreen) "Exit Full" else "Fullscreen"
+                                label = if (isFullscreen) "Exit Full" else "Fullscreen",
+                                liquidGlassEnabled = liquidGlassEnabled,
+                                isActive = isFullscreen
                             ) {
                                 isFullscreen = !isFullscreen
                             }
@@ -1495,6 +1556,7 @@ fun VideoPlayerScreen(
                                     PlayerPillAction(
                                         icon = Icons.Outlined.OpenInBrowser,
                                         label = "Open in SLYDE",
+                                        liquidGlassEnabled = liquidGlassEnabled,
                                         testTag = "incoming_open_in_sylde",
                                         onClick = action
                                     )
@@ -1503,6 +1565,7 @@ fun VideoPlayerScreen(
                                     PlayerPillAction(
                                         icon = Icons.Rounded.Download,
                                         label = "Save",
+                                        liquidGlassEnabled = liquidGlassEnabled,
                                         enabled = !isActionBusy,
                                         testTag = "incoming_save_button",
                                         onClick = action
@@ -1512,6 +1575,7 @@ fun VideoPlayerScreen(
                                     PlayerPillAction(
                                         icon = Icons.Outlined.Lock,
                                         label = "Vault",
+                                        liquidGlassEnabled = liquidGlassEnabled,
                                         enabled = !isActionBusy,
                                         testTag = "incoming_vault_button",
                                         onClick = action
@@ -1521,6 +1585,7 @@ fun VideoPlayerScreen(
                                     PlayerPillAction(
                                         icon = Icons.Outlined.Share,
                                         label = "Share",
+                                        liquidGlassEnabled = liquidGlassEnabled,
                                         testTag = "incoming_share_button",
                                         onClick = action
                                     )
@@ -1754,28 +1819,19 @@ fun VideoPlayerScreen(
 private fun PlayerPillAction(
     icon: ImageVector,
     label: String,
+    liquidGlassEnabled: Boolean = false,
     enabled: Boolean = true,
     isActive: Boolean = false,
     testTag: String? = null,
     onClick: () -> Unit
 ) {
-    val contentColor = when {
-        !enabled -> Color.White.copy(alpha = 0.42f)
-        isActive -> MaterialTheme.colorScheme.primary
-        else -> Color.White
-    }
-    Row(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (isActive && enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
-            .clickable(enabled = enabled, onClick = onClick)
-            .let { if (testTag != null) it.testTag(testTag) else it }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Icon(imageVector = icon, contentDescription = label, tint = contentColor, modifier = Modifier.size(18.dp))
-        Text(text = label, style = MaterialTheme.typography.labelSmall, color = contentColor, maxLines = 1)
-    }
+    LiquidGlassPillActionChip(
+        icon = icon,
+        label = label,
+        liquidGlassEnabled = liquidGlassEnabled,
+        enabled = enabled,
+        isActive = isActive,
+        testTag = testTag,
+        onClick = onClick
+    )
 }

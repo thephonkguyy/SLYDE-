@@ -114,7 +114,11 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.model.FileFormatUtils
 import com.example.model.FileItem
+import com.example.ui.components.LiquidGlassLensIconButton
+import com.example.ui.components.LiquidGlassMediaPanel
 import com.example.ui.components.LocalSlydeMotion
+import com.example.ui.components.recordLiquidGlassBackdrop
+import com.example.ui.components.rememberLiquidGlassMediaBackdrop
 import com.example.ui.theme.AccentDanger
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -342,7 +346,8 @@ fun ImageViewerScreen(
     onResolveThumbnailTarget: (suspend (String) -> ThumbnailTargetBounds?)? = null,
     onHiddenThumbnailKeyChanged: ((String?) -> Unit)? = null,
     onInteractiveDismiss: (() -> Unit)? = null,
-    openingTarget: ThumbnailTargetBounds? = null
+    openingTarget: ThumbnailTargetBounds? = null,
+    liquidGlassEnabled: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -351,6 +356,7 @@ fun ImageViewerScreen(
     val motion = LocalSlydeMotion.current
     val animationsEnabled = motion.effectiveAnimationsEnabled
     val defaultThumbCornerPx = with(density) { 14.dp.toPx() }
+    val viewerBackdrop = rememberLiquidGlassMediaBackdrop(enabled = liquidGlassEnabled)
 
     val safeIndex = initialIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(initialPage = safeIndex, pageCount = { items.size.coerceAtLeast(1) })
@@ -691,6 +697,15 @@ fun ImageViewerScreen(
             .background(Color.Black.copy(alpha = backdropAlpha))
             .testTag("image_viewer_screen")
     ) {
+        // Backdrop recorder wraps the transformed pager at 1:1 root coordinates so zoomed, rotated,
+        // or swiped photos refract live through the floating Liquid Glass toolbars.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .let { base ->
+                    if (liquidGlassEnabled) base.recordLiquidGlassBackdrop(viewerBackdrop) else base
+                }
+        ) {
         // Continuous Horizontal Photo Pager with Zero-Delay Finger-Following Dismiss Tracking
         Box(
             modifier = Modifier
@@ -928,6 +943,7 @@ fun ImageViewerScreen(
                 )
             }
         }
+        }
 
         // Slideshow badge indicator when chrome is hidden
         if (slideshowActive && !showChrome) {
@@ -957,22 +973,30 @@ fun ImageViewerScreen(
                 .align(Alignment.TopCenter)
                 .graphicsLayer { alpha = chromeAlpha }
         ) {
-            Surface(
+            LiquidGlassMediaPanel(
+                liquidGlassEnabled = liquidGlassEnabled,
+                backdrop = viewerBackdrop,
                 shape = RoundedCornerShape(26.dp),
-                color = Color(0xE6101216),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                shadowElevation = 10.dp,
+                cornerRadius = 26.dp,
+                normalColor = Color(0xE6101216),
+                normalBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                normalShadowElevation = 10.dp,
+                glassShadowElevation = 12.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
+                    LiquidGlassLensIconButton(
                         onClick = { triggerAnimatedClose() },
+                        liquidGlassEnabled = liquidGlassEnabled,
+                        backdrop = viewerBackdrop,
                         modifier = Modifier.testTag("image_viewer_back")
                     ) {
                         Icon(
@@ -1007,8 +1031,10 @@ fun ImageViewerScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(
+                    LiquidGlassLensIconButton(
                         onClick = { onInfo(currentItem) },
+                        liquidGlassEnabled = liquidGlassEnabled,
+                        backdrop = viewerBackdrop,
                         modifier = Modifier.testTag("image_info_button")
                     ) {
                         Icon(
@@ -1018,8 +1044,11 @@ fun ImageViewerScreen(
                         )
                     }
                     Box {
-                        IconButton(
+                        LiquidGlassLensIconButton(
                             onClick = { showMoreMenu = true },
+                            liquidGlassEnabled = liquidGlassEnabled,
+                            backdrop = viewerBackdrop,
+                            isActive = showMoreMenu,
                             modifier = Modifier.testTag("image_more_options")
                         ) {
                             Icon(
@@ -1106,11 +1135,15 @@ fun ImageViewerScreen(
                 .align(Alignment.BottomCenter)
                 .graphicsLayer { alpha = chromeAlpha }
         ) {
-            Surface(
+            LiquidGlassMediaPanel(
+                liquidGlassEnabled = liquidGlassEnabled,
+                backdrop = viewerBackdrop,
                 shape = RoundedCornerShape(32.dp),
-                color = Color(0xE6101216),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                shadowElevation = 14.dp,
+                cornerRadius = 32.dp,
+                normalColor = Color(0xE6101216),
+                normalBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                normalShadowElevation = 14.dp,
+                glassShadowElevation = 16.dp,
                 modifier = Modifier
                     .navigationBarsPadding()
                     .padding(horizontal = 14.dp, vertical = 14.dp)
@@ -1123,11 +1156,13 @@ fun ImageViewerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // 1. Share Action
-                    IconButton(
+                    LiquidGlassLensIconButton(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onShare(currentItem)
                         },
+                        liquidGlassEnabled = liquidGlassEnabled,
+                        backdrop = viewerBackdrop,
                         modifier = Modifier.testTag("image_share_button")
                     ) {
                         Icon(
@@ -1140,11 +1175,15 @@ fun ImageViewerScreen(
 
                     // 2. Favorite Action (hidden in vault preview)
                     if (!isVaultPreview) {
-                        IconButton(
+                        LiquidGlassLensIconButton(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onToggleFavorite(currentItem)
                             },
+                            liquidGlassEnabled = liquidGlassEnabled,
+                            backdrop = viewerBackdrop,
+                            isActive = isFavorite,
+                            accentColor = AccentDanger,
                             modifier = Modifier.testTag("viewer_favorite_button")
                         ) {
                             Icon(
@@ -1157,11 +1196,13 @@ fun ImageViewerScreen(
                     }
 
                     // 3. Rotate 90° Action
-                    IconButton(
+                    LiquidGlassLensIconButton(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             rotationDegrees += 90f
                         },
+                        liquidGlassEnabled = liquidGlassEnabled,
+                        backdrop = viewerBackdrop,
                         modifier = Modifier.testTag("image_rotate_button")
                     ) {
                         Icon(
@@ -1173,11 +1214,14 @@ fun ImageViewerScreen(
                     }
 
                     // 4. Fullscreen / Fit-Fill Screen Action
-                    IconButton(
+                    LiquidGlassLensIconButton(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             fillScreenMode = !fillScreenMode
                         },
+                        liquidGlassEnabled = liquidGlassEnabled,
+                        backdrop = viewerBackdrop,
+                        isActive = fillScreenMode,
                         modifier = Modifier.testTag("image_fit_fill_button")
                     ) {
                         Icon(
@@ -1190,11 +1234,13 @@ fun ImageViewerScreen(
 
                     // 5. Lock in Private Vault Action
                     onAddToVault?.let { vaultAction ->
-                        IconButton(
+                        LiquidGlassLensIconButton(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 vaultAction(currentItem)
                             },
+                            liquidGlassEnabled = liquidGlassEnabled,
+                            backdrop = viewerBackdrop,
                             modifier = Modifier.testTag("image_vault_button")
                         ) {
                             Icon(
@@ -1208,11 +1254,14 @@ fun ImageViewerScreen(
 
                     // 6. Delete Action (hidden in vault preview)
                     if (!isVaultPreview) {
-                        IconButton(
+                        LiquidGlassLensIconButton(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onDelete(currentItem)
                             },
+                            liquidGlassEnabled = liquidGlassEnabled,
+                            backdrop = viewerBackdrop,
+                            accentColor = AccentDanger,
                             modifier = Modifier.testTag("image_delete_button")
                         ) {
                             Icon(
@@ -1226,11 +1275,13 @@ fun ImageViewerScreen(
 
                     // Optional External Save action (if opened via Android Share / Open With)
                     if (isExternal && onSaveExternal != null) {
-                        IconButton(
+                        LiquidGlassLensIconButton(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSaveExternal(currentItem)
                             },
+                            liquidGlassEnabled = liquidGlassEnabled,
+                            backdrop = viewerBackdrop,
                             modifier = Modifier.testTag("external_save_button")
                         ) {
                             Icon(

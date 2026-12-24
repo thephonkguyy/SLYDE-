@@ -142,7 +142,7 @@ private val LiquidGlassEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 /**
  * Refined blue/cyan active accent harmonized with the current theme primary color.
  */
-private fun resolveLiquidAccent(primary: Color, isDark: Boolean): Color {
+internal fun resolveLiquidAccent(primary: Color, isDark: Boolean): Color {
     val cyanTarget = if (isDark) Color(0xFF56CCF2) else Color(0xFF0088C6)
     return lerp(primary, cyanTarget, if (isDark) 0.42f else 0.36f)
 }
@@ -158,7 +158,7 @@ private fun resolveLiquidAccent(primary: Color, isDark: Boolean): Color {
  *    highlights restricted STRICTLY to the outer rounded perimeter.
  *  - Soft traveling liquid ripple along the perimeter when switching tabs or pressing.
  */
-private const val LIQUID_GLASS_PERIMETER_LENS_SHADER = """
+internal const val LIQUID_GLASS_PERIMETER_LENS_SHADER = """
 uniform shader content;
 uniform float2 size;
 uniform float cornerRadius;
@@ -279,7 +279,7 @@ half4 main(float2 fragCoord) {
  *
  * Zero bubbles, droplets, noise, or heavy reflections across the center.
  */
-private const val SELECTION_DISC_OPTICAL_LENS_SHADER = """
+internal const val SELECTION_DISC_OPTICAL_LENS_SHADER = """
 uniform shader content;
 uniform float2 size;
 uniform float rimPx;
@@ -434,7 +434,7 @@ class BackdropLayerState {
     }
 }
 
-private data class PerimeterLensState(
+internal data class PerimeterLensState(
     val focusX: Float = 0f,
     val focusMagStrength: Float = 1f,
     val rippleOriginX: Float = 0f,
@@ -442,14 +442,14 @@ private data class PerimeterLensState(
     val rippleStrength: Float = 0f
 )
 
-private fun Float.safeFinite(fallback: Float = 0f): Float =
+internal fun Float.safeFinite(fallback: Float = 0f): Float =
     if (isFinite()) this else fallback
 
-private fun Float.safeRoundToInt(fallback: Int = 0): Int =
+internal fun Float.safeRoundToInt(fallback: Int = 0): Int =
     if (isFinite()) roundToInt() else fallback
 
-private interface BackdropBlurHandle
-private interface OpticalShaderHandle
+internal interface BackdropBlurHandle
+internal interface OpticalShaderHandle
 
 /**
  * Isolated API 31+ RenderEffect helper so ART on Android 11 (API 30) and older never verifies
@@ -458,7 +458,7 @@ private interface OpticalShaderHandle
 private const val LIQUID_GLASS_NAV_LOG_TAG = "LiquidGlass"
 
 @RequiresApi(Build.VERSION_CODES.S)
-private object LiquidGlassRenderEffectApi31 {
+internal object LiquidGlassRenderEffectApi31 {
     class BlurHandle(val effect: RenderEffect) : BackdropBlurHandle
 
     @Volatile
@@ -504,7 +504,7 @@ private object LiquidGlassRenderEffectApi31 {
  * or resolves unavailable `android.graphics.RuntimeShader` classes inside composables.
  */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private object LiquidGlassOpticalShaderApi33 {
+internal object LiquidGlassOpticalShaderApi33 {
     class ShaderHandle(val shader: RuntimeShader) : OpticalShaderHandle
 
     @Volatile
@@ -668,7 +668,7 @@ private object LiquidGlassOpticalShaderApi33 {
 @Volatile
 private var loggedDrawBackdropError = false
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBackdropLayerSafely(
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBackdropLayerSafely(
     backdropLayer: GraphicsLayer,
     backdropState: BackdropLayerState?,
     translateX: Float,
@@ -1334,7 +1334,7 @@ private fun LiquidGlassBackdropLayer(
  * Whisper-thin hairline border so the AGSL liquid meniscus and curved upper/lower
  * edge highlights read as transparent glass rather than a thick white outline.
  */
-private fun liquidGlassBorderBrush(isDark: Boolean, isAmoled: Boolean): Brush {
+internal fun liquidGlassBorderBrush(isDark: Boolean, isAmoled: Boolean): Brush {
     return if (isDark) {
         Brush.verticalGradient(
             colors = listOf(

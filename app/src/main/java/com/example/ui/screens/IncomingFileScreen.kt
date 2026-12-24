@@ -270,7 +270,8 @@ fun IncomingFileScreen(
                 onInfo = { onShowInfo() },
                 instantMode = true,
                 onSaveExternal = { onOpenSaveSheet() },
-                onAddToVault = { onRequestAddToVault() }
+                onAddToVault = { onRequestAddToVault() },
+                liquidGlassEnabled = settings.liquidGlassEnabled
             )
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -660,7 +661,8 @@ private fun IncomingContentRouter(
                     onBack = onBack,
                     onShare = { onShare() },
                     onInfo = { },
-                    instantMode = true
+                    instantMode = true,
+                    liquidGlassEnabled = settings.liquidGlassEnabled
                 )
                 UniversalViewerKind.VIDEO -> VideoPlayerScreen(
                     item = entry.item,
