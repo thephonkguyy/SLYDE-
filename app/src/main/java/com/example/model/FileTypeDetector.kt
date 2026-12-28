@@ -428,6 +428,12 @@ object FileTypeDetector {
                 "application/vnd.openxmlformats-officedocument.presentationml.presentation",
                 UniversalViewerKind.OFFICE_OOXML
             )
+            ext == "xapk" -> SignatureMatch(
+                FileCategory.APK,
+                "XAPK",
+                "application/vnd.android.package-archive",
+                UniversalViewerKind.ARCHIVE_BROWSEABLE
+            )
             foundApk || ext in FileFormatUtils.apkExtensions -> SignatureMatch(
                 FileCategory.APK,
                 "APK",
@@ -443,7 +449,7 @@ object FileTypeDetector {
             ext == "pdf" || mime == "application/pdf" -> UniversalViewerKind.PDF
             ext == "epub" || mime == "application/epub+zip" -> UniversalViewerKind.EPUB
             ext in setOf("docx", "xlsx", "pptx") -> UniversalViewerKind.OFFICE_OOXML
-            ext in setOf("zip", "tar", "gz", "tgz", "apk") ||
+            ext in setOf("zip", "tar", "gz", "tgz", "apk", "xapk", "apks") ||
                 mime in setOf("application/zip", "application/x-tar", "application/gzip", "application/vnd.android.package-archive") ->
                 UniversalViewerKind.ARCHIVE_BROWSEABLE
             ext in setOf("rar", "7z", "bz2", "xz", "zst") -> UniversalViewerKind.ARCHIVE_EXTERNAL_ONLY

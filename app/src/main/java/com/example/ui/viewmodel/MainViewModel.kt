@@ -36,16 +36,28 @@ import com.example.data.media.AudioOutputRoute
 import com.example.data.media.AudioPlaybackManager
 import com.example.data.media.AudioPlayerUiState
 import com.example.data.media.SyldeAudioService
+import com.example.data.installer.ApkMetadata
+import com.example.data.installer.PackageArchiveUtils
+import com.example.data.installer.PackageInstallEvents
+import com.example.data.installer.PackageInstallManager
+import com.example.data.installer.PackageInstallState
 import com.example.data.storage.ArchiveEngine
 import com.example.data.storage.DeletionBatchProgress
 import com.example.data.storage.DeletionBatchResult
 import com.example.data.storage.DeletionStatus
 import com.example.data.storage.FileDeletionManager
+import com.example.data.storage.FileTransferManager
 import com.example.data.storage.MediaSourceFilterEngine
 import com.example.data.storage.PendingConsentBatch
 import com.example.data.storage.SafFolderScanResult
 import com.example.data.storage.StoragePermissionHelper
 import com.example.data.storage.StoragePrivacyPolicy
+import com.example.data.storage.TransferDestination
+import com.example.data.storage.TransferProgressState
+import com.example.data.storage.TransferRequest
+import com.example.data.storage.TransferStatus
+import com.example.data.storage.UsbOtgDevice
+import com.example.data.storage.UsbOtgManager
 import com.example.model.AccentPreset
 import com.example.model.AnimationIntensity
 import com.example.model.AppSettings
@@ -427,6 +439,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ---- SMART NOTIFICATION ECOSYSTEM STATE ----
     private val appRef: UniversalFilesApp = application as UniversalFilesApp
     val notificationManager: SlydeNotificationManager = appRef.notificationManager
+
+    // ---- APK / XAPK INSTALLER, USB OTG & STREAMING TRANSFER STATE ----
+    val packageInstallManager = PackageInstallManager(application)
+    val usbOtgManager = UsbOtgManager(application)
+    val fileTransferManager = FileTransferManager(application, notificationManager)
+
+    val packageInstallState: StateFlow<PackageInstallState> = packageInstallManager.state
+    val usbDevices: StateFlow<List<UsbOtgDevice>> = usbOtgManager.devices
+    val transferState: StateFlow<TransferProgressState> = fileTransferManager.state
+
+    private val _folderSizes = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val folderSizes: StateFlow<Map<String, Long>> = _folderSizes.asStateFlow()
 
     val notificationPrefs: StateFlow<NotificationPreferences> =
         appRef.notificationPreferences.preferencesFlow
@@ -838,6 +862,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshCleanerFolders()
         refreshVaultCapabilities()
         registerMediaContentObservers()
+        usbOtgManager.start()
+        viewModelScope.launch {
+            PackageInstallEvents.events.collect { event ->
+                packageInstallManager.onSessionEvent(event)
+            }
+        }
+        viewModelScope.launch {
+            usbOtgManager.lastDisconnectMessage.collect { msg ->
+                if (!msg.isNullOrBlank()) {
+                    _events.tryEmit(UiEvent.Snackbar(msg))
+                    usbOtgManager.clearDisconnectMessage()
+                }
+            }
+        }
         viewModelScope.launch {
             mediaSourcePrefs
                 .map { it.customPhotoSafUris + it.customVideoSafUris }
@@ -1073,6 +1111,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { getApplication<Application>().contentResolver.unregisterContentObserver(obs) }
         }
         mediaContentObserver = null
+        usbOtgManager.stop()
         audioPlaybackManager.release()
         super.onCleared()
     }
@@ -1372,6 +1411,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             if (detected.extensionMismatch) {
                 _events.tryEmit(UiEvent.Snackbar("Detected actual format: ${detected.formatLabel} (.${detected.declaredExtension})"))
+            }
+
+            if (PackageArchiveUtils.isInstallablePackage(resolvedItem)) {
+                openPackageInstaller(resolvedItem)
+                return@launch
             }
 
             when (detected.viewerKind) {
@@ -1803,40 +1847,173 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun executeCopyOrMove(targetDirPath: String) {
         val (action, items) = _pendingCopyMove.value ?: return
         _pendingCopyMove.value = null
-        viewModelScope.launch {
-            val totalBytes = items.sumOf { it.sizeBytes }
-            val showProgress = items.size > 1 || totalBytes >= 25L * 1024L * 1024L
-            val isMove = action == PendingFileAction.MOVE
-            val activeVerb = if (isMove) "Moving" else "Copying"
-            var success = 0
-            var lastError: String? = null
-            items.forEachIndexed { idx, item ->
-                if (showProgress) {
-                    runCatching {
-                        notificationManager.notifyFileOperationProgress(
-                            title = "$activeVerb files…",
-                            message = "${idx + 1} of ${items.size}",
-                            current = idx,
-                            max = items.size
-                        )
-                    }
+        val isMove = action == PendingFileAction.MOVE
+        val sourceLabel = _browser.value.currentLocation?.title ?: "Phone"
+        val destLabel = java.io.File(targetDirPath).name.ifBlank { "Folder" }
+        val request = TransferRequest(
+            items = items,
+            destination = TransferDestination.LocalDirectory(targetDirPath, destLabel),
+            move = isMove,
+            sourceLabel = sourceLabel
+        )
+        fileTransferManager.startTransfer(request) { result ->
+            val msg = when (result.status) {
+                TransferStatus.COMPLETED -> {
+                    val verb = if (isMove) "Moved" else "Copied"
+                    if (result.failedCount > 0) "$verb ${result.completedCount} item(s), ${result.failedCount} failed."
+                    else "$verb ${result.completedCount} item(s) to $destLabel"
                 }
-                repository.fileSystem.copyOrMoveFile(item, targetDirPath, move = isMove)
-                    .onSuccess { success++ }
-                    .onFailure { lastError = it.message }
+                TransferStatus.CANCELLED -> "Transfer cancelled"
+                TransferStatus.FAILED -> result.errorMessage ?: "Transfer failed"
+                else -> null
             }
-            val verb = if (isMove) "Moved" else "Copied"
-            val msg = if (lastError == null) "$verb $success item(s)" else "$verb $success/${items.size}. $lastError"
-            _events.tryEmit(UiEvent.Snackbar(msg))
-            runCatching {
-                notificationManager.notifyFileOperationComplete(
-                    title = if (lastError == null) "File operation complete." else "File operation incomplete.",
-                    message = msg,
-                    route = Routes.FILES,
-                    failed = lastError != null
-                )
+            if (msg != null) _events.tryEmit(UiEvent.Snackbar(msg))
+            viewModelScope.launch {
+                _browser.value.currentLocation?.let { loadBrowserLocation(it, pushToStack = false) }
+                refreshIndex()
             }
-            refreshIndex()
+        }
+    }
+
+    fun executeCopyOrMoveToSaf(targetTreeUri: Uri, targetLabel: String) {
+        val (action, items) = _pendingCopyMove.value ?: return
+        _pendingCopyMove.value = null
+        val isMove = action == PendingFileAction.MOVE
+        val sourceLabel = _browser.value.currentLocation?.title ?: "Phone"
+        val knownFree = usbDevices.value.firstOrNull { it.safTreeUri == targetTreeUri }?.freeBytes?.takeIf { it > 0L }
+        val request = TransferRequest(
+            items = items,
+            destination = TransferDestination.SafDirectory(targetTreeUri, targetLabel),
+            move = isMove,
+            sourceLabel = sourceLabel
+        )
+        fileTransferManager.startTransfer(request, knownFreeSpaceBytes = knownFree) { result ->
+            val msg = when (result.status) {
+                TransferStatus.COMPLETED -> {
+                    val verb = if (isMove) "Moved" else "Copied"
+                    if (result.failedCount > 0) "$verb ${result.completedCount} item(s), ${result.failedCount} failed."
+                    else "$verb ${result.completedCount} item(s) to $targetLabel"
+                }
+                TransferStatus.CANCELLED -> "Transfer cancelled"
+                TransferStatus.FAILED -> result.errorMessage ?: "Transfer failed"
+                else -> null
+            }
+            if (msg != null) _events.tryEmit(UiEvent.Snackbar(msg))
+            usbOtgManager.refresh()
+            viewModelScope.launch {
+                _browser.value.currentLocation?.let { loadBrowserLocation(it, pushToStack = false) }
+                refreshIndex()
+            }
+        }
+    }
+
+    fun cancelTransfer() {
+        fileTransferManager.cancelTransfer()
+    }
+
+    fun retryTransfer() {
+        fileTransferManager.retryLastTransfer { result ->
+            if (result.status == TransferStatus.COMPLETED) {
+                viewModelScope.launch {
+                    _browser.value.currentLocation?.let { loadBrowserLocation(it, pushToStack = false) }
+                    refreshIndex()
+                }
+            }
+        }
+    }
+
+    fun dismissTransfer() {
+        fileTransferManager.dismissStatus()
+    }
+
+    // ---- APK / XAPK INSTALLER ACTIONS ----
+    fun openPackageInstaller(item: FileItem) {
+        viewModelScope.launch {
+            packageInstallManager.inspectPackage(item)
+        }
+    }
+
+    fun startPackageInstall() {
+        val st = packageInstallManager.state.value
+        val (item, metadata) = when (st) {
+            is PackageInstallState.Ready -> st.item to st.metadata
+            is PackageInstallState.Error -> if (st.item != null && st.metadata != null) st.item to st.metadata else return
+            else -> return
+        }
+        viewModelScope.launch {
+            packageInstallManager.startInstall(item, metadata)
+        }
+    }
+
+    fun launchNativeApkInstall() {
+        val st = packageInstallManager.state.value
+        if (st is PackageInstallState.Ready) {
+            val launched = packageInstallManager.launchNativeApkInstallerIntent(st.item, st.metadata)
+            if (!launched) {
+                _events.tryEmit(UiEvent.Snackbar("Could not open Android's package installer."))
+            }
+        }
+    }
+
+    fun recheckPackageInstallPermission() {
+        packageInstallManager.recheckInstallPermission()
+    }
+
+    fun createUnknownSourcesSettingsIntent(): Intent =
+        packageInstallManager.createUnknownSourcesSettingsIntent()
+
+    fun dismissPackageInstaller() {
+        packageInstallManager.dismiss()
+    }
+
+    // ---- USB OTG ACTIONS ----
+    fun refreshUsbDevices() {
+        usbOtgManager.refresh()
+    }
+
+    fun requestUsbHostPermission(device: UsbOtgDevice) {
+        val requested = usbOtgManager.requestUsbHostPermission(device.id)
+        if (!requested) {
+            _events.tryEmit(UiEvent.Snackbar("USB device is no longer connected."))
+        }
+    }
+
+    fun createSafTreeIntentForUsb(device: UsbOtgDevice?): Intent =
+        usbOtgManager.createSafTreeIntentForVolume(device)
+
+    fun onUsbSafTreePicked(uri: Uri, targetDeviceId: String? = null) {
+        viewModelScope.launch {
+            val updated = usbOtgManager.onSafTreeGrantedForDevice(uri, targetDeviceId)
+            val matched = updated.firstOrNull { it.safTreeUri == uri }
+                ?: if (targetDeviceId != null) updated.firstOrNull { it.id == targetDeviceId } else null
+            if (matched != null && matched.canOpen) {
+                _events.tryEmit(UiEvent.Snackbar("Connected ${matched.displayName}"))
+                openSafDirectory(uri, matched.displayName, isTreeRoot = true)
+            } else {
+                _events.tryEmit(UiEvent.Snackbar("USB folder access saved."))
+            }
+        }
+    }
+
+    fun openUsbDevice(device: UsbOtgDevice) {
+        val uri = device.safTreeUri
+        if (uri == null) {
+            _events.tryEmit(UiEvent.Snackbar("Grant folder access to browse ${device.displayName}."))
+            return
+        }
+        openSafDirectory(uri, device.displayName, isTreeRoot = true)
+    }
+
+    fun calculateFolderSize(item: FileItem) {
+        if (!item.isDirectory) return
+        viewModelScope.launch {
+            usbOtgManager.calculateFolderSize(item)
+                .onSuccess { bytes ->
+                    _folderSizes.update { current -> current + (item.stableKey to bytes) }
+                }
+                .onFailure { err ->
+                    _events.tryEmit(UiEvent.Snackbar(err.message ?: "Could not calculate folder size."))
+                }
         }
     }
 

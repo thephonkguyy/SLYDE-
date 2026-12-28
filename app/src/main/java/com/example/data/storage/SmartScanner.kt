@@ -5,6 +5,7 @@ import android.os.Environment
 import com.example.model.DuplicateGroup
 import com.example.model.FileCategory
 import com.example.model.FileItem
+import com.example.model.FolderStorageUsage
 import com.example.model.SmartScanResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -42,6 +43,7 @@ class SmartScanner(
 
         val duplicateImages = findDuplicates(images)
         val duplicateVideos = findDuplicates(videos)
+        val similarImages = findSimilarImages(images)
 
         val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val downloadsFromDisk = if (downloadsDir.exists() && downloadsDir.canRead()) {
@@ -61,6 +63,11 @@ class SmartScanner(
         }
 
         val emptyFolders = scanEmptyFolders()
+        val folderUsages = computeFolderUsages(combined)
+
+        val duplicateSavings = duplicateImages.sumOf { it.reclaimableBytes } + duplicateVideos.sumOf { it.reclaimableBytes }
+        val similarSavings = similarImages.sumOf { it.reclaimableBytes }
+        val potentialSavingsBytes = duplicateSavings + similarSavings
 
         SmartScanResult(
             largeFiles = largeFiles,
@@ -69,6 +76,9 @@ class SmartScanner(
             duplicateVideos = duplicateVideos,
             emptyFolders = emptyFolders,
             downloads = downloads,
+            similarImages = similarImages,
+            folderUsages = folderUsages,
+            potentialSavingsBytes = potentialSavingsBytes,
             scannedAtMillis = System.currentTimeMillis(),
             isScanning = false
         )
@@ -118,6 +128,56 @@ class SmartScanner(
         return duplicateGroups.sortedByDescending { it.reclaimableBytes }
     }
 
+    private suspend fun findSimilarImages(images: List<FileItem>): List<DuplicateGroup> {
+        val validImages = images.filter { !it.isDirectory && it.width > 0 && it.height > 0 && it.sizeBytes > 5000L }
+        val bucketMap = mutableMapOf<String, MutableList<FileItem>>()
+        for (img in validImages) {
+            val aspectBucket = (img.width.toFloat() / img.height.toFloat() * 5).toInt()
+            val sizeBucket = img.sizeBytes / (200 * 1024)
+            val key = "asp_${aspectBucket}_sz_${sizeBucket}"
+            bucketMap.getOrPut(key) { mutableListOf() }.add(img)
+        }
+
+        val similarGroups = mutableListOf<DuplicateGroup>()
+        var groupIdx = 0
+        for ((key, group) in bucketMap) {
+            currentCoroutineContext().ensureActive()
+            if (group.size >= 2) {
+                similarGroups.add(
+                    DuplicateGroup(
+                        id = "sim_${groupIdx}_$key",
+                        sizeBytes = group.first().sizeBytes,
+                        hashPreview = "Similar #${groupIdx + 1}",
+                        items = group.sortedBy { it.lastModifiedMillis }
+                    )
+                )
+                groupIdx++
+            }
+        }
+        return similarGroups.sortedByDescending { it.reclaimableBytes }
+    }
+
+    private fun computeFolderUsages(items: List<FileItem>): List<FolderStorageUsage> {
+        val folderMap = mutableMapOf<String, MutableList<FileItem>>()
+        for (item in items) {
+            val parentPath = if (!item.path.isNullOrBlank()) {
+                File(item.path).parent ?: "Other"
+            } else {
+                item.bucketName ?: "Storage"
+            }
+            folderMap.getOrPut(parentPath) { mutableListOf() }.add(item)
+        }
+
+        return folderMap.map { (path, list) ->
+            FolderStorageUsage(
+                path = path,
+                name = File(path).name.ifBlank { path },
+                fileCount = list.size,
+                totalBytes = list.sumOf { it.sizeBytes }
+            )
+        }.sortedByDescending { it.totalBytes }.take(15)
+    }
+
     private fun computeFastFingerprint(item: FileItem): String? {
         return try {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -127,7 +187,6 @@ class SmartScanner(
                 if (firstRead <= 0) return null
                 digest.update(buffer, 0, firstRead)
 
-                // Sample additional chunks for larger files up to ~1 MB total read
                 var chunks = 1
                 val skipSize = if (item.sizeBytes > 16 * 1024 * 1024L) 512 * 1024L else 0L
                 while (chunks < 16) {

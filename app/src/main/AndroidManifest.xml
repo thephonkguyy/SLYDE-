@@ -22,6 +22,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Native APK & split-APK PackageInstaller flow (user-confirmed via system UI) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Optional USB Host API support for detecting USB OTG flash drives -->
+    <uses-feature
+        android:name="android.hardware.usb.host"
+        android:required="false" />
 
     <queries>
         <intent>
@@ -225,6 +231,10 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <receiver
+            android:name=".data.installer.InstallResultReceiver"
+            android:exported="false" />
 
     </application>
 

@@ -9,4 +9,7 @@
     <cache-path
         name="media_thumbs"
         path="media_thumbs" />
+    <cache-path
+        name="apk_installer"
+        path="apk_installer" />
 </paths>

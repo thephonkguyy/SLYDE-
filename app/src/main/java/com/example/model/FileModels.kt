@@ -172,6 +172,13 @@ data class DuplicateGroup(
     val reclaimableBytes: Long get() = sizeBytes * (items.size - 1).coerceAtLeast(0)
 }
 
+data class FolderStorageUsage(
+    val path: String,
+    val name: String,
+    val fileCount: Int,
+    val totalBytes: Long
+)
+
 data class SmartScanResult(
     val largeFiles: List<FileItem> = emptyList(),
     val oldFiles: List<FileItem> = emptyList(),
@@ -179,6 +186,9 @@ data class SmartScanResult(
     val duplicateVideos: List<DuplicateGroup> = emptyList(),
     val emptyFolders: List<FileItem> = emptyList(),
     val downloads: List<FileItem> = emptyList(),
+    val similarImages: List<DuplicateGroup> = emptyList(),
+    val folderUsages: List<FolderStorageUsage> = emptyList(),
+    val potentialSavingsBytes: Long = 0L,
     val scannedAtMillis: Long = 0L,
     val isScanning: Boolean = false
 )

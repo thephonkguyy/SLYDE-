@@ -45,5 +45,9 @@ object Routes {
     const val NOTIFICATION_CENTER = "notification_center"
     const val NOTIFICATION_HISTORY = "notification_history"
     const val DEVICE_MONITOR = "device_monitor"
+    const val APP_MANAGER = "app_manager"
+    const val CLIPBOARD_MANAGER = "clipboard_manager"
+    const val FILE_CONVERTER = "file_converter"
+    const val AUTOMATION_CENTER = "automation_center"
     const val ABOUT = "about"
 }

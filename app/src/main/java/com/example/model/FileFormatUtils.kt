@@ -76,6 +76,8 @@ object FileFormatUtils {
                 "xml" -> return "application/xml"
                 "html", "htm" -> return "text/html"
                 "apk" -> return "application/vnd.android.package-archive"
+                "xapk" -> return "application/vnd.android.package-archive"
+                "apks" -> return "application/vnd.android.package-archive"
                 "epub" -> return "application/epub+zip"
                 "7z" -> return "application/x-7z-compressed"
                 "rar" -> return "application/vnd.rar"

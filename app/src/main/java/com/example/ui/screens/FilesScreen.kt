@@ -35,17 +35,23 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.InstallMobile
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,13 +59,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.installer.PackageArchiveUtils
+import com.example.data.installer.PackageKind
 import com.example.data.local.SavedFolderEntity
 import com.example.data.storage.StoragePrivacyPolicy
 import com.example.data.storage.StorageVisibilitySettings
+import com.example.data.storage.TransferProgressState
+import com.example.data.storage.TransferStatus
+import com.example.data.storage.UsbOtgDevice
+import com.example.data.storage.UsbStorageState
 import com.example.model.FileCategory
 import com.example.model.FileFormatUtils
 import com.example.model.FileItem
@@ -77,7 +92,11 @@ import com.example.ui.components.SelectionActionBar
 import com.example.ui.components.SelectionOverlayBadge
 import com.example.ui.components.SlydeVerticalScrollbar
 import com.example.ui.components.SortDropdownMenu
+import com.example.ui.components.TransferProgressCard
 import com.example.ui.components.slydeListItemMotion
+import com.example.ui.theme.AccentDanger
+import com.example.ui.theme.AccentSuccess
+import com.example.ui.theme.AccentWarning
 import com.example.ui.viewmodel.BrowserState
 import java.io.File
 
@@ -110,7 +129,20 @@ fun FilesScreen(
     showHiddenFiles: Boolean = false,
     showFileExtensions: Boolean = true,
     storageVisibility: StorageVisibilitySettings = StorageVisibilitySettings(hideHiddenFiles = !showHiddenFiles),
-    onLockItems: ((List<FileItem>) -> Unit)? = null
+    onLockItems: ((List<FileItem>) -> Unit)? = null,
+    usbDevices: List<UsbOtgDevice> = emptyList(),
+    folderSizes: Map<String, Long> = emptyMap(),
+    transferState: TransferProgressState = TransferProgressState(),
+    liquidGlassEnabled: Boolean = false,
+    onOpenUsbDevice: ((UsbOtgDevice) -> Unit)? = null,
+    onGrantUsbPermission: ((UsbOtgDevice) -> Unit)? = null,
+    onRequestUsbFolderAccess: ((UsbOtgDevice) -> Unit)? = null,
+    onRefreshUsb: (() -> Unit)? = null,
+    onInstallPackage: ((FileItem) -> Unit)? = null,
+    onCalculateFolderSize: ((FileItem) -> Unit)? = null,
+    onCancelTransfer: (() -> Unit)? = null,
+    onRetryTransfer: (() -> Unit)? = null,
+    onDismissTransfer: (() -> Unit)? = null
 ) {
     BackHandler(enabled = browser.stack.isNotEmpty()) {
         onNavigateUp()
@@ -293,6 +325,45 @@ fun FilesScreen(
                         }
                     }
 
+                    if (usbDevices.isNotEmpty()) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                SectionHeader(title = "USB / OTG Storage", modifier = Modifier.weight(1f))
+                                if (onRefreshUsb != null) {
+                                    IconButton(
+                                        onClick = onRefreshUsb,
+                                        modifier = Modifier.testTag("files_usb_refresh_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Refresh,
+                                            contentDescription = "Refresh USB drives",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        items(usbDevices, key = { it.id }) { usb ->
+                            UsbOtgDriveCard(
+                                device = usb,
+                                liquidGlassEnabled = liquidGlassEnabled,
+                                onAction = {
+                                    when {
+                                        usb.canOpen -> onOpenUsbDevice?.invoke(usb)
+                                        usb.needsUsbPermission -> onGrantUsbPermission?.invoke(usb)
+                                        usb.needsFolderAccess -> onRequestUsbFolderAccess?.invoke(usb)
+                                        else -> onRefreshUsb?.invoke()
+                                    }
+                                }
+                            )
+                        }
+                    }
+
                     if (savedFolders.isNotEmpty()) {
                         item {
                             SectionHeader(title = "Saved Folders")
@@ -469,9 +540,11 @@ fun FilesScreen(
                                             if (isProtected) {
                                                 FormatTagChip(label = "PROTECTED")
                                             }
+                                            val computedFolderBytes = if (item.isDirectory) folderSizes[item.stableKey] else null
                                             Text(
                                                 text = if (item.isDirectory) {
-                                                    "Folder • ${FileFormatUtils.formatDate(item.lastModifiedMillis)}"
+                                                    val sizePrefix = computedFolderBytes?.let { "${FileFormatUtils.formatBytes(it)} • " }.orEmpty()
+                                                    "${sizePrefix}Folder • ${FileFormatUtils.formatDate(item.lastModifiedMillis)}"
                                                 } else {
                                                     "${FileFormatUtils.formatBytes(item.sizeBytes)} • ${FileFormatUtils.formatDate(item.lastModifiedMillis)}"
                                                 },
@@ -485,9 +558,25 @@ fun FilesScreen(
                                     IconButton(onClick = { menuExpanded = true }) {
                                         Icon(Icons.Rounded.MoreVert, contentDescription = "More options")
                                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                                            val pkgKind = if (!item.isDirectory) PackageArchiveUtils.detectPackageKind(item.name) else PackageKind.UNSUPPORTED
+                                            if (pkgKind != PackageKind.UNSUPPORTED && onInstallPackage != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Install ${pkgKind.label}") },
+                                                    leadingIcon = { Icon(Icons.Outlined.InstallMobile, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                                    onClick = { menuExpanded = false; onInstallPackage(item) },
+                                                    modifier = Modifier.testTag("files_menu_install_package")
+                                                )
+                                            }
                                             if (!item.isDirectory) {
                                                 DropdownMenuItem(text = { Text("Open with...") }, onClick = { menuExpanded = false; onOpenExternally(item) })
                                                 DropdownMenuItem(text = { Text("Share") }, onClick = { menuExpanded = false; onShareItems(listOf(item)) })
+                                            } else if (onCalculateFolderSize != null) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Calculate size") },
+                                                    leadingIcon = { Icon(Icons.Outlined.Storage, contentDescription = null) },
+                                                    onClick = { menuExpanded = false; onCalculateFolderSize(item) },
+                                                    modifier = Modifier.testTag("files_menu_calculate_size")
+                                                )
                                             }
                                             DropdownMenuItem(text = { Text("Info") }, onClick = { menuExpanded = false; onShowInfo(item) })
                                             if (!isProtected) {
@@ -556,6 +645,122 @@ fun FilesScreen(
                     onDeleteItems(items)
                 }
             )
+        }
+
+        AnimatedVisibility(
+            visible = transferState.status != TransferStatus.IDLE,
+            enter = slideInVertically { it },
+            exit = slideOutVertically { it },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(
+                    start = 14.dp,
+                    end = 14.dp,
+                    bottom = contentPadding.calculateBottomPadding() + if (selectionMode) 82.dp else 10.dp
+                )
+        ) {
+            TransferProgressCard(
+                state = transferState,
+                liquidGlassEnabled = liquidGlassEnabled,
+                onCancel = { onCancelTransfer?.invoke() },
+                onRetry = { onRetryTransfer?.invoke() },
+                onDismiss = { onDismissTransfer?.invoke() }
+            )
+        }
+    }
+}
+
+@Composable
+private fun UsbOtgDriveCard(
+    device: UsbOtgDevice,
+    liquidGlassEnabled: Boolean,
+    onAction: () -> Unit
+) {
+    val statusColor = when (device.state) {
+        UsbStorageState.CONNECTED -> AccentSuccess
+        UsbStorageState.MOUNTED_NEEDS_FOLDER_ACCESS,
+        UsbStorageState.DETECTED_NEEDS_PERMISSION -> MaterialTheme.colorScheme.primary
+        UsbStorageState.PERMISSION_DENIED,
+        UsbStorageState.UNSUPPORTED_FILESYSTEM -> AccentWarning
+        UsbStorageState.DISCONNECTED,
+        UsbStorageState.ERROR -> AccentDanger
+    }
+    val actionLabel = when {
+        device.canOpen -> "Open"
+        device.needsUsbPermission -> "Allow"
+        device.needsFolderAccess -> "Connect"
+        else -> null
+    }
+
+    GlassCard(
+        cornerRadius = 18.dp,
+        elevated = liquidGlassEnabled,
+        accentGlow = if (liquidGlassEnabled) statusColor else null,
+        onClick = onAction,
+        contentPadding = PaddingValues(14.dp),
+        modifier = Modifier.testTag("usb_otg_device_card")
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Usb,
+                    contentDescription = device.displayName,
+                    tint = statusColor,
+                    modifier = Modifier.size(28.dp)
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = device.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val subtitle = when {
+                        device.totalBytes > 0L ->
+                            "${FileFormatUtils.formatBytes(device.freeBytes)} free of ${FileFormatUtils.formatBytes(device.totalBytes)}"
+                        else -> device.statusMessage ?: "External USB storage"
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (actionLabel != null) {
+                    TextButton(
+                        onClick = onAction,
+                        modifier = Modifier.testTag("usb_otg_action_button")
+                    ) {
+                        Text(actionLabel, color = statusColor, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            if (device.totalBytes > 0L) {
+                LinearProgressIndicator(
+                    progress = { device.usedFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = statusColor,
+                    trackColor = statusColor.copy(alpha = 0.16f),
+                    strokeCap = StrokeCap.Round
+                )
+            } else if (!device.statusMessage.isNullOrBlank()) {
+                Text(
+                    text = device.statusMessage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = statusColor.copy(alpha = 0.9f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

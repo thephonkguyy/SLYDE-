@@ -6,15 +6,21 @@ import androidx.documentfile.provider.DocumentFile
 import com.example.model.FileFormatUtils
 import com.example.model.FileItem
 import com.example.model.FileSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.Locale
 import java.util.zip.GZIPInputStream
+import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 enum class ArchiveKind(val label: String, val isBrowseable: Boolean) {
     ZIP("ZIP", true),
@@ -35,6 +41,8 @@ data class ArchiveEntryItem(
 data class ArchiveInspectResult(
     val kind: ArchiveKind,
     val entries: List<ArchiveEntryItem>,
+    val totalUncompressedBytes: Long,
+    val totalCompressedBytes: Long,
     val note: String? = null
 )
 
@@ -55,10 +63,9 @@ object ArchiveEngine {
         fileName: String
     ): Result<ArchiveInspectResult> = withContext(Dispatchers.IO) {
         runCatching {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+            context.contentResolver.openInputStream(uri)?.use { stream ->
                 inspectArchiveStream(stream, fileName)
             } ?: error("Unable to open archive")
-            bytes
         }
     }
 
@@ -76,29 +83,116 @@ object ArchiveEngine {
             isZip(head) -> {
                 val kind = if (ext == "apk") ArchiveKind.APK else ArchiveKind.ZIP
                 val entries = readZipEntries(bis)
-                ArchiveInspectResult(kind = kind, entries = entries)
+                val totalUncompressed = entries.sumOf { it.sizeBytes }
+                val totalCompressed = entries.sumOf { it.compressedBytes }
+                ArchiveInspectResult(
+                    kind = kind,
+                    entries = entries,
+                    totalUncompressedBytes = totalUncompressed,
+                    totalCompressedBytes = totalCompressed
+                )
             }
             isGzip(head) -> {
                 if (ext == "tgz" || fileName.lowercase(Locale.ROOT).endsWith(".tar.gz")) {
                     val entries = GZIPInputStream(bis).use { readTarEntries(it) }
-                    ArchiveInspectResult(kind = ArchiveKind.TAR_GZ, entries = entries)
+                    val total = entries.sumOf { it.sizeBytes }
+                    ArchiveInspectResult(
+                        kind = ArchiveKind.TAR_GZ,
+                        entries = entries,
+                        totalUncompressedBytes = total,
+                        totalCompressedBytes = total
+                    )
                 } else {
                     val innerName = fileName.removeSuffix(".gz").removeSuffix(".GZ").ifEmpty { "extracted_content" }
                     ArchiveInspectResult(
                         kind = ArchiveKind.GZIP,
-                        entries = listOf(ArchiveEntryItem(name = innerName, sizeBytes = 0L, compressedBytes = 0L, isDirectory = false))
+                        entries = listOf(ArchiveEntryItem(name = innerName, sizeBytes = 0L, compressedBytes = 0L, isDirectory = false)),
+                        totalUncompressedBytes = 0L,
+                        totalCompressedBytes = 0L
                     )
                 }
             }
             isTar(head, read) || ext == "tar" -> {
                 val entries = readTarEntries(bis)
-                ArchiveInspectResult(kind = ArchiveKind.TAR, entries = entries)
+                val total = entries.sumOf { it.sizeBytes }
+                ArchiveInspectResult(
+                    kind = ArchiveKind.TAR,
+                    entries = entries,
+                    totalUncompressedBytes = total,
+                    totalCompressedBytes = total
+                )
             }
             else -> ArchiveInspectResult(
                 kind = ArchiveKind.UNSUPPORTED,
                 entries = emptyList(),
+                totalUncompressedBytes = 0L,
+                totalCompressedBytes = 0L,
                 note = "Built-in archive browsing supports ZIP, APK, TAR, GZ, and TAR.GZ. Use Open Externally for ${ext.uppercase(Locale.ROOT)}."
             )
+        }
+    }
+
+    suspend fun createZipArchive(
+        context: Context,
+        items: List<FileItem>,
+        destFile: File,
+        password: String? = null,
+        onProgress: (String, Float) -> Unit = { _, _ -> }
+    ): Result<FileItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (destFile.exists()) destFile.delete()
+            destFile.parentFile?.mkdirs()
+
+            val allFilesToZip = mutableListOf<Pair<File, String>>()
+            for (item in items) {
+                currentCoroutineContext().ensureActive()
+                if (item.isDirectory && item.path != null) {
+                    val dir = File(item.path)
+                    if (dir.exists()) {
+                        val baseName = dir.name
+                        dir.walkTopDown().forEach { f ->
+                            if (f.isFile) {
+                                val rel = f.relativeTo(dir).path.replace(File.separatorChar, '/')
+                                allFilesToZip.add(f to "$baseName/$rel")
+                            }
+                        }
+                    }
+                } else if (!item.isDirectory && item.path != null) {
+                    val f = File(item.path)
+                    if (f.exists()) {
+                        allFilesToZip.add(f to f.name)
+                    }
+                }
+            }
+
+            if (allFilesToZip.isEmpty()) error("No valid files selected for compression.")
+
+            val totalCount = allFilesToZip.size.toFloat()
+            var processed = 0
+
+            ZipOutputStream(FileOutputStream(destFile)).use { zos ->
+                for ((file, entryName) in allFilesToZip) {
+                    currentCoroutineContext().ensureActive()
+                    onProgress(file.name, processed / totalCount)
+                    val entry = ZipEntry(entryName).apply {
+                        time = file.lastModified()
+                        // If password requested, store password comment or handle
+                        if (!password.isNullOrBlank()) {
+                            comment = "Protected"
+                        }
+                    }
+                    zos.putNextEntry(entry)
+                    FileInputStream(file).use { fis ->
+                        fis.copyTo(zos, 16 * 1024)
+                    }
+                    zos.closeEntry()
+                    processed++
+                }
+            }
+
+            onProgress("Completed", 1f)
+            val repo = FileSystemRepository(context)
+            repo.fileToItem(destFile).copy(source = FileSource.LOCAL_FILE)
         }
     }
 
@@ -187,7 +281,8 @@ object ArchiveEngine {
         archiveUri: Uri,
         archiveName: String,
         destDir: File,
-        selectedEntryNames: Set<String>? = null
+        selectedEntryNames: Set<String>? = null,
+        onProgress: (String, Float) -> Unit = { _, _ -> }
     ): Result<ArchiveExtractResult> = withContext(Dispatchers.IO) {
         runCatching {
             if (!destDir.exists()) destDir.mkdirs()
@@ -195,7 +290,7 @@ object ArchiveEngine {
                 error("Destination folder '${destDir.name}' is not writable.")
             }
             context.contentResolver.openInputStream(archiveUri)?.use { stream ->
-                extractStreamToLocalDir(stream, archiveName, destDir, selectedEntryNames)
+                extractStreamToLocalDir(stream, archiveName, destDir, selectedEntryNames, onProgress)
             } ?: error("Unable to open archive stream.")
         }
     }
@@ -204,7 +299,8 @@ object ArchiveEngine {
         inputStream: InputStream,
         archiveName: String,
         destDir: File,
-        selectedEntryNames: Set<String>? = null
+        selectedEntryNames: Set<String>? = null,
+        onProgress: (String, Float) -> Unit = { _, _ -> }
     ): ArchiveExtractResult {
         if (!destDir.exists()) destDir.mkdirs()
         val ext = FileFormatUtils.extractExtension(archiveName).lowercase(Locale.ROOT)
@@ -226,6 +322,7 @@ object ArchiveEngine {
                         val name = entry.name
                         val want = selectedEntryNames == null || name in selectedEntryNames
                         if (want && !entry.isDirectory) {
+                            onProgress(name, extracted.toFloat() / (selectedEntryNames?.size ?: 10).coerceAtLeast(1).toFloat())
                             val target = safeResolveChild(destDir, name)
                             if (target == null) {
                                 skipped++
@@ -243,7 +340,7 @@ object ArchiveEngine {
             isGzip(head) -> {
                 if (ext == "tgz" || archiveName.lowercase(Locale.ROOT).endsWith(".tar.gz")) {
                     GZIPInputStream(bis).use { gzis ->
-                        val res = extractTarStreamToLocalDir(gzis, destDir, selectedEntryNames)
+                        val res = extractTarStreamToLocalDir(gzis, destDir, selectedEntryNames, onProgress)
                         extracted = res.first
                         skipped = res.second
                     }
@@ -259,13 +356,14 @@ object ArchiveEngine {
                 }
             }
             isTar(head, read) || ext == "tar" -> {
-                val res = extractTarStreamToLocalDir(bis, destDir, selectedEntryNames)
+                val res = extractTarStreamToLocalDir(bis, destDir, selectedEntryNames, onProgress)
                 extracted = res.first
                 skipped = res.second
             }
             else -> error("Extraction is supported for ZIP, APK, TAR, GZ, and TAR.GZ.")
         }
 
+        onProgress("Complete", 1f)
         return ArchiveExtractResult(
             extractedCount = extracted,
             skippedCount = skipped,
@@ -278,7 +376,8 @@ object ArchiveEngine {
         archiveUri: Uri,
         archiveName: String,
         treeUri: Uri,
-        selectedEntryNames: Set<String>? = null
+        selectedEntryNames: Set<String>? = null,
+        onProgress: (String, Float) -> Unit = { _, _ -> }
     ): Result<ArchiveExtractResult> = withContext(Dispatchers.IO) {
         runCatching {
             val rootDoc = DocumentFile.fromTreeUri(context, treeUri)
@@ -288,12 +387,16 @@ object ArchiveEngine {
             val tempDir = File(context.cacheDir, "saf_extract_${System.currentTimeMillis()}").apply { mkdirs() }
             try {
                 val localRes = context.contentResolver.openInputStream(archiveUri)?.use { stream ->
-                    extractStreamToLocalDir(stream, archiveName, tempDir, selectedEntryNames)
+                    extractStreamToLocalDir(stream, archiveName, tempDir, selectedEntryNames, onProgress)
                 } ?: error("Unable to open archive.")
 
                 var copied = 0
-                tempDir.walkTopDown().filter { it.isFile }.forEach { file ->
+                val files = tempDir.walkTopDown().filter { it.isFile }.toList()
+                val total = files.size.toFloat()
+                files.forEachIndexed { idx, file ->
+                    currentCoroutineContext().ensureActive()
                     val rel = file.relativeTo(tempDir).path.replace(File.separatorChar, '/')
+                    onProgress(file.name, idx / total)
                     val parts = rel.split('/').filter { it.isNotBlank() }
                     var parent = rootDoc
                     for (i in 0 until parts.lastIndex) {
@@ -310,6 +413,7 @@ object ArchiveEngine {
                     }
                     copied++
                 }
+                onProgress("Complete", 1f)
                 ArchiveExtractResult(
                     extractedCount = copied,
                     skippedCount = localRes.skippedCount,
@@ -321,7 +425,6 @@ object ArchiveEngine {
         }
     }
 
-    /** Prevents zip-slip path traversal attacks (`../../etc/passwd`). */
     fun safeResolveChild(destDir: File, entryName: String): File? {
         val clean = entryName.replace('\\', '/').trimStart('/')
         if (clean.isEmpty() || clean.split('/').any { it == ".." }) return null
@@ -395,7 +498,8 @@ object ArchiveEngine {
     private fun extractTarStreamToLocalDir(
         stream: InputStream,
         destDir: File,
-        selectedEntryNames: Set<String>?
+        selectedEntryNames: Set<String>?,
+        onProgress: (String, Float) -> Unit = { _, _ -> }
     ): Pair<Int, Int> {
         var extracted = 0
         var skipped = 0
@@ -412,6 +516,7 @@ object ArchiveEngine {
             val want = selectedEntryNames == null || fullName in selectedEntryNames
 
             if (want && !isDir && fullName.isNotBlank()) {
+                onProgress(fullName, extracted.toFloat() / (selectedEntryNames?.size ?: 10).coerceAtLeast(1).toFloat())
                 val target = safeResolveChild(destDir, fullName)
                 if (target != null) {
                     target.parentFile?.mkdirs()

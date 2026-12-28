@@ -17,12 +17,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import android.net.Uri
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material.icons.outlined.WarningAmber
+import com.example.data.storage.UsbOtgDevice
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -425,8 +429,12 @@ fun FolderPickerDialog(
     action: PendingFileAction,
     roots: List<Pair<String, File>>,
     onDismiss: () -> Unit,
-    onSelectPath: (String) -> Unit
+    onSelectPath: (String) -> Unit,
+    usbDevices: List<UsbOtgDevice> = emptyList(),
+    onSelectSafDestination: ((Uri, String) -> Unit)? = null,
+    onPickOtherSafFolder: (() -> Unit)? = null
 ) {
+    val connectedUsb = usbDevices.filter { it.canOpen && it.safTreeUri != null }
     SlydePremiumDialog(
         onDismissRequest = onDismiss,
         cornerRadius = 26.dp
@@ -441,9 +449,61 @@ fun FolderPickerDialog(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Column(
-                modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (connectedUsb.isNotEmpty() && onSelectSafDestination != null) {
+                    Text(
+                        text = "USB / OTG Drives",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    connectedUsb.forEach { usb ->
+                        val treeUri = usb.safTreeUri ?: return@forEach
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onSelectSafDestination(treeUri, usb.displayName) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Usb,
+                                    contentDescription = usb.displayName,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(usb.displayName, style = MaterialTheme.typography.titleSmall)
+                                    val cap = if (usb.totalBytes > 0L) {
+                                        "${FileFormatUtils.formatBytes(usb.freeBytes)} free of ${FileFormatUtils.formatBytes(usb.totalBytes)}"
+                                    } else {
+                                        "USB external storage"
+                                    }
+                                    Text(
+                                        cap,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Phone Storage",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 roots.forEach { (label, dir) ->
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -471,6 +531,37 @@ fun FolderPickerDialog(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+                if (onPickOtherSafFolder != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onPickOtherSafFolder() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CreateNewFolder,
+                                contentDescription = "Pick another folder",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Choose USB / Other Folder…", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Pick any folder using Android Storage Access",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }

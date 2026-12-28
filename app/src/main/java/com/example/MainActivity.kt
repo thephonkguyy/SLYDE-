@@ -101,7 +101,9 @@ import com.example.model.MediaSourceKind
 import com.example.model.PlaybackSource
 import com.example.model.ThemeMode
 import androidx.compose.runtime.CompositionLocalProvider
+import com.example.data.installer.PackageInstallState
 import com.example.ui.components.AmbientBackdrop
+import com.example.ui.components.ApkInstallerSheet
 import com.example.ui.components.AudioPlayerSheet
 import com.example.ui.components.BulkVaultLockProgressOverlay
 import com.example.ui.components.CreateFolderDialog
@@ -137,6 +139,10 @@ import com.example.ui.screens.AudioMiniPlayerBar
 import com.example.ui.screens.BinScreen
 import com.example.ui.screens.CleanupScreen
 import com.example.ui.screens.DeviceMonitorScreen
+import com.example.ui.screens.AppManagerScreen
+import com.example.ui.screens.ClipboardManagerScreen
+import com.example.ui.screens.FileConverterScreen
+import com.example.ui.screens.AutomationCenterScreen
 import com.example.ui.screens.EpubReaderScreen
 import com.example.ui.screens.FilesScreen
 import com.example.ui.screens.GalleryScreen
@@ -218,6 +224,8 @@ class MainActivity : FragmentActivity() {
                                 this@MainActivity,
                                 settings.motionPerformanceMode
                             )
+                            viewModel.recheckPackageInstallPermission()
+                            viewModel.refreshUsbDevices()
                         }
                         Lifecycle.Event.ON_STOP -> {
                             isAppVisible = false
@@ -327,6 +335,10 @@ private fun SlydeFixRoot(
     val savedFolders by viewModel.savedFolders.collectAsStateWithLifecycle()
     val smartScan by viewModel.smartScan.collectAsStateWithLifecycle()
     val browser by viewModel.browser.collectAsStateWithLifecycle()
+    val usbDevices by viewModel.usbDevices.collectAsStateWithLifecycle()
+    val packageInstallState by viewModel.packageInstallState.collectAsStateWithLifecycle()
+    val transferState by viewModel.transferState.collectAsStateWithLifecycle()
+    val folderSizes by viewModel.folderSizes.collectAsStateWithLifecycle()
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
     val activeViewer by viewModel.activeViewer.collectAsStateWithLifecycle()
@@ -571,6 +583,40 @@ private fun SlydeFixRoot(
         } else {
             viewModel.clearPendingArchiveExtractRequest()
         }
+    }
+
+    var pendingUsbDeviceIdForSaf by remember { mutableStateOf<String?>(null) }
+    val usbSafTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = result.data?.data
+        val targetId = pendingUsbDeviceIdForSaf
+        pendingUsbDeviceIdForSaf = null
+        if (result.resultCode == Activity.RESULT_OK && uri != null) {
+            viewModel.onUsbSafTreePicked(uri, targetId)
+        }
+    }
+
+    val copyMoveSafLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            val label = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, uri)?.name
+                ?.takeIf { it.isNotBlank() } ?: "External Folder"
+            viewModel.executeCopyOrMoveToSaf(uri, label)
+        }
+    }
+
+    val unknownSourcesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.recheckPackageInstallPermission()
     }
 
     var pendingExternalSaveItem by remember { mutableStateOf<FileItem?>(null) }
@@ -1143,7 +1189,28 @@ private fun SlydeFixRoot(
                         onCopyOrMove = { action, items -> viewModel.requestCopyOrMove(action, items) },
                         onShareItems = { viewModel.shareItems(it) },
                         onLockItems = { viewModel.requestLockMultipleFiles(it) },
-                        onDeleteItems = { viewModel.requestDeletion(it) }
+                        onDeleteItems = { viewModel.requestDeletion(it) },
+                        usbDevices = usbDevices,
+                        folderSizes = folderSizes,
+                        transferState = transferState,
+                        liquidGlassEnabled = settings.liquidGlassEnabled,
+                        onOpenUsbDevice = { device -> viewModel.openUsbDevice(device) },
+                        onGrantUsbPermission = { device -> viewModel.requestUsbHostPermission(device) },
+                        onRequestUsbFolderAccess = { device ->
+                            pendingUsbDeviceIdForSaf = device.id
+                            runCatching {
+                                usbSafTreeLauncher.launch(viewModel.createSafTreeIntentForUsb(device))
+                            }.onFailure {
+                                pendingUsbDeviceIdForSaf = null
+                                safTreeLauncher.launch(null)
+                            }
+                        },
+                        onRefreshUsb = { viewModel.refreshUsbDevices() },
+                        onInstallPackage = { item -> viewModel.openPackageInstaller(item) },
+                        onCalculateFolderSize = { item -> viewModel.calculateFolderSize(item) },
+                        onCancelTransfer = { viewModel.cancelTransfer() },
+                        onRetryTransfer = { viewModel.retryTransfer() },
+                        onDismissTransfer = { viewModel.dismissTransfer() }
                     )
                 }
 
@@ -1227,6 +1294,18 @@ private fun SlydeFixRoot(
                         },
                         onOpenDeviceMonitor = {
                             SlydeNavigator.navigateSingleTop(navController, Routes.DEVICE_MONITOR)
+                        },
+                        onOpenAppManager = {
+                            SlydeNavigator.navigateSingleTop(navController, Routes.APP_MANAGER)
+                        },
+                        onOpenClipboardManager = {
+                            SlydeNavigator.navigateSingleTop(navController, Routes.CLIPBOARD_MANAGER)
+                        },
+                        onOpenFileConverter = {
+                            SlydeNavigator.navigateSingleTop(navController, Routes.FILE_CONVERTER)
+                        },
+                        onOpenAutomationCenter = {
+                            SlydeNavigator.navigateSingleTop(navController, Routes.AUTOMATION_CENTER)
                         },
                         onOpenAbout = {
                             SlydeNavigator.navigateSingleTop(navController, Routes.ABOUT)
@@ -1499,6 +1578,30 @@ private fun SlydeFixRoot(
 
                 composable(Routes.DEVICE_MONITOR) {
                     DeviceMonitorScreen(
+                        onBack = { SlydeNavigator.navigateBackSafely(navController) }
+                    )
+                }
+
+                composable(Routes.APP_MANAGER) {
+                    AppManagerScreen(
+                        onBack = { SlydeNavigator.navigateBackSafely(navController) }
+                    )
+                }
+
+                composable(Routes.CLIPBOARD_MANAGER) {
+                    ClipboardManagerScreen(
+                        onBack = { SlydeNavigator.navigateBackSafely(navController) }
+                    )
+                }
+
+                composable(Routes.FILE_CONVERTER) {
+                    FileConverterScreen(
+                        onBack = { SlydeNavigator.navigateBackSafely(navController) }
+                    )
+                }
+
+                composable(Routes.AUTOMATION_CENTER) {
+                    AutomationCenterScreen(
                         onBack = { SlydeNavigator.navigateBackSafely(navController) }
                     )
                 }
@@ -1824,7 +1927,27 @@ private fun SlydeFixRoot(
             action = action,
             roots = remember { viewModel.getQuickAccessRoots() },
             onDismiss = { viewModel.dismissCopyOrMove() },
-            onSelectPath = { path -> viewModel.executeCopyOrMove(path) }
+            onSelectPath = { path -> viewModel.executeCopyOrMove(path) },
+            usbDevices = usbDevices,
+            onSelectSafDestination = { uri, label -> viewModel.executeCopyOrMoveToSaf(uri, label) },
+            onPickOtherSafFolder = { copyMoveSafLauncher.launch(null) }
+        )
+    }
+
+    // APK / XAPK Package Installer Sheet
+    if (packageInstallState !is PackageInstallState.Idle) {
+        ApkInstallerSheet(
+            state = packageInstallState,
+            liquidGlassEnabled = settings.liquidGlassEnabled,
+            onInstallClick = { viewModel.startPackageInstall() },
+            onNativeInstallClick = { viewModel.launchNativeApkInstall() },
+            onRequestPermissionClick = {
+                runCatching {
+                    unknownSourcesLauncher.launch(viewModel.createUnknownSourcesSettingsIntent())
+                }
+            },
+            onRetryClick = { viewModel.startPackageInstall() },
+            onDismiss = { viewModel.dismissPackageInstaller() }
         )
     }
 
