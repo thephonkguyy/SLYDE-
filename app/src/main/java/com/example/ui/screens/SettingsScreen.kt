@@ -236,6 +236,10 @@ fun SettingsScreen(
     var expandStorage by remember { mutableStateOf(false) }
     var expandPrivacy by remember { mutableStateOf(false) }
     var expandAbout by remember { mutableStateOf(false) }
+    var expandDevice by remember { mutableStateOf(false) }
+    var expandFileTools by remember { mutableStateOf(false) }
+    var expandUtilities by remember { mutableStateOf(false) }
+    var expandSecurity by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
@@ -963,338 +967,116 @@ fun SettingsScreen(
             }
         }
 
-        // DEVICE MONITOR
+        // DEVICE & SYSTEM
         item {
-            GlassCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_device_monitor_card"),
-                cornerRadius = 20.dp,
-                elevated = true
+            ExpandableSettingsSection(
+                icon = Icons.Outlined.Memory,
+                title = "Device & System",
+                subtitle = "Device monitor, storage & app management",
+                expanded = expandDevice,
+                animationsEnabled = settings.animationsEnabled,
+                onToggle = { expandDevice = !expandDevice }
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Memory,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Device Monitor",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Live RAM, CPU, app memory & hardware specs",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = onOpenDeviceMonitor,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("open_device_monitor_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Speed,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Open Device Monitor")
-                    }
-                }
+                SettingsActionRow(
+                    icon = Icons.Outlined.Memory,
+                    title = "Device Monitor",
+                    subtitle = "Live RAM, CPU, app memory & hardware specs",
+                    showChevron = true,
+                    onClick = onOpenDeviceMonitor,
+                    testTag = "open_device_monitor_button"
+                )
+                SettingsActionRow(
+                    icon = Icons.Outlined.Info,
+                    title = "App Manager",
+                    subtitle = "Inspect installed apps, launch & export APKs",
+                    showChevron = true,
+                    onClick = onOpenAppManager,
+                    testTag = "open_app_manager_button"
+                )
             }
         }
 
-        // APP MANAGER
+        // FILE TOOLS
         item {
-            GlassCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_app_manager_card"),
-                cornerRadius = 20.dp,
-                elevated = true
+            ExpandableSettingsSection(
+                icon = Icons.Outlined.Refresh,
+                title = "File Tools & Workspace",
+                subtitle = "Converter, archive & search tools",
+                expanded = expandFileTools,
+                animationsEnabled = settings.animationsEnabled,
+                onToggle = { expandFileTools = !expandFileTools }
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Info,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "App Manager",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Inspect installed apps, launch, export APKs & manage settings",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = onOpenAppManager,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("open_app_manager_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Open App Manager")
-                    }
-                }
+                SettingsActionRow(
+                    icon = Icons.Outlined.Refresh,
+                    title = "File Converter",
+                    subtitle = "Offline image, audio & document transcoding",
+                    showChevron = true,
+                    onClick = onOpenFileConverter,
+                    testTag = "open_file_converter_button"
+                )
             }
         }
 
-        // CLIPBOARD MANAGER
+        // UTILITIES & AUTOMATION
         item {
-            GlassCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_clipboard_manager_card"),
-                cornerRadius = 20.dp,
-                elevated = true
+            ExpandableSettingsSection(
+                icon = Icons.Outlined.AutoAwesome,
+                title = "Utilities & Automation",
+                subtitle = "Clipboard, automation rules & trash",
+                expanded = expandUtilities,
+                animationsEnabled = settings.animationsEnabled,
+                onToggle = { expandUtilities = !expandUtilities }
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Info,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Clipboard Manager",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Capture text & URLs, history, pinning & search",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = onOpenClipboardManager,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("open_clipboard_manager_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Open Clipboard Manager")
-                    }
-                }
+                SettingsActionRow(
+                    icon = Icons.Outlined.Info,
+                    title = "Clipboard Manager",
+                    subtitle = "Capture text & URLs, history & pinning",
+                    showChevron = true,
+                    onClick = onOpenClipboardManager,
+                    testTag = "open_clipboard_manager_button"
+                )
+                SettingsActionRow(
+                    icon = Icons.Outlined.AutoAwesome,
+                    title = "Automation Center",
+                    subtitle = "Local rules for automated file organization",
+                    showChevron = true,
+                    onClick = onOpenAutomationCenter,
+                    testTag = "open_automation_center_button"
+                )
+                SettingsActionRow(
+                    icon = Icons.Outlined.AutoDelete,
+                    title = "File Recovery & Trash",
+                    subtitle = "Review deleted files and pending trash",
+                    showChevron = true,
+                    onClick = onOpenBin
+                )
             }
         }
 
-        // FILE CONVERTER
+        // PRIVACY & SECURITY
         item {
-            GlassCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_file_converter_card"),
-                cornerRadius = 20.dp,
-                elevated = true
+            ExpandableSettingsSection(
+                icon = Icons.Outlined.Shield,
+                title = "Privacy & Security",
+                subtitle = "Secure Vault, offline privacy & permissions",
+                expanded = expandSecurity,
+                animationsEnabled = settings.animationsEnabled,
+                onToggle = { expandSecurity = !expandSecurity }
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Refresh,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "File Converter",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Offline image, audio and document transcoding toolkit",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = onOpenFileConverter,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("open_file_converter_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Open File Converter")
-                    }
-                }
-            }
-        }
-
-        // AUTOMATION CENTER
-        item {
-            GlassCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_automation_center_card"),
-                cornerRadius = 20.dp,
-                elevated = true
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Automation Center",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Local automation engine for repetitive file management tasks",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Button(
-                        onClick = onOpenAutomationCenter,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("open_automation_center_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Open Automation Center")
-                    }
-                }
+                SettingsActionRow(
+                    icon = Icons.Outlined.Lock,
+                    title = "Secure Vault",
+                    subtitle = "Protect private files with PIN or password",
+                    showChevron = true,
+                    onClick = onOpenVault
+                )
+                SettingsActionRow(
+                    icon = Icons.Outlined.Shield,
+                    title = "System Permissions",
+                    subtitle = "Manage media, storage & app permissions",
+                    showChevron = true,
+                    onClick = onOpenAppSettings
+                )
             }
         }
 
