@@ -200,7 +200,6 @@ class LiquidGlassToggleAndModesTest {
                     onLiquidGlassChange = { enabled ->
                         settingsState = settingsState.copy(liquidGlassEnabled = enabled)
                     },
-                    onCardDensityChange = {},
                     onGridColumnsChange = {},
                     onLayoutChange = {},
                     onSortChange = {},

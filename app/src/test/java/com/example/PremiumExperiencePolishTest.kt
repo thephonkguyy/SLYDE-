@@ -236,7 +236,6 @@ class PremiumExperiencePolishTest {
                         onThemeChange = {},
                         onAccentChange = {},
                         onGlassIntensityChange = {},
-                        onCardDensityChange = {},
                         onGridColumnsChange = {},
                         onLayoutChange = {},
                         onSortChange = {},
