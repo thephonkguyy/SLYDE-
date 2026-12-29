@@ -141,7 +141,6 @@ fun SettingsScreen(
     onAccentChange: (AccentPreset) -> Unit,
     onGlassIntensityChange: (GlassIntensity) -> Unit,
     onLiquidGlassChange: (Boolean) -> Unit = {},
-    onCardDensityChange: (CardDensity) -> Unit,
     onGridColumnsChange: (Int) -> Unit,
     onLayoutChange: (ViewLayout) -> Unit,
     onSortChange: (SortOption) -> Unit,
@@ -458,15 +457,6 @@ fun SettingsScreen(
                     modifier = Modifier.testTag("liquid_glass_toggle")
                 )
 
-                HorizontalDivider(Modifier.padding(vertical = 12.dp), color = glass.glassBorder)
-                Text("Card Density", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(8.dp))
-                val densities = CardDensity.entries
-                ObsidianSegmentedControl(
-                    options = densities.map { it.label },
-                    selectedIndex = densities.indexOf(settings.cardDensity).coerceAtLeast(0),
-                    onSelect = { onCardDensityChange(densities[it]) }
-                )
             }
         }
 

@@ -1226,7 +1226,6 @@ private fun SlydeFixRoot(
                         onAccentChange = { viewModel.setAccentPreset(it) },
                         onGlassIntensityChange = { viewModel.setGlassIntensity(it) },
                         onLiquidGlassChange = { viewModel.setLiquidGlassEnabled(it) },
-                        onCardDensityChange = { viewModel.setCardDensity(it) },
                         onGridColumnsChange = { viewModel.setGridColumns(it) },
                         onLayoutChange = { viewModel.setDefaultLayout(it) },
                         onSortChange = { viewModel.setDefaultSort(it) },

@@ -1,13 +1,13 @@
 package com.example.ui.screens
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.documentfile.provider.DocumentFile
 import com.example.model.FileFormatUtils
 import com.example.ui.components.AmbientBackdrop
 import com.example.ui.components.GlassCard
@@ -40,7 +41,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
-import java.util.UUID
 
 enum class ConversionType(val label: String, val category: String, val extensions: List<String>) {
     IMAGE_JPEG("Convert to JPEG", "Image", listOf("png", "webp", "bmp")),
@@ -64,6 +64,8 @@ fun FileConverterScreen(
     var selectedType by remember { mutableStateOf(ConversionType.IMAGE_JPEG) }
     var selectedFileUri by remember { mutableStateOf<Uri?>(null) }
     var selectedFileName by remember { mutableStateOf<String?>(null) }
+    var destinationUri by remember { mutableStateOf<Uri?>(null) }
+    var destinationDisplayName by remember { mutableStateOf("Default Downloads / ConvertedFiles") }
     var qualityPercent by remember { mutableFloatStateOf(85f) }
     var isConverting by remember { mutableStateOf(false) }
     var progressFraction by remember { mutableFloatStateOf(0f) }
@@ -85,6 +87,22 @@ fun FileConverterScreen(
         }
     }
 
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            destinationUri = uri
+            val doc = DocumentFile.fromTreeUri(context, uri)
+            destinationDisplayName = doc?.name ?: uri.lastPathSegment ?: "Custom Folder"
+        }
+    }
+
     AmbientBackdrop {
         Box(
             modifier = Modifier
@@ -98,7 +116,7 @@ fun FileConverterScreen(
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 100.dp,
+                    top = 110.dp,
                     bottom = 40.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -127,7 +145,7 @@ fun FileConverterScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.SpaceBetween
                                             ) {
-                                                Column {
+                                                Column(modifier = Modifier.weight(1f)) {
                                                     Text(
                                                         text = type.label,
                                                         style = MaterialTheme.typography.bodyMedium,
@@ -198,7 +216,46 @@ fun FileConverterScreen(
                     }
                 }
 
-                // 3. Quality & Settings Card
+                // 3. Destination Folder Selection Card
+                item(key = "destination_folder_card") {
+                    Box(modifier = Modifier.slydeListItemMotion(listState, "destination_folder_card")) {
+                        GlassCard(cornerRadius = 20.dp, contentPadding = PaddingValues(16.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(
+                                    text = "Destination Folder",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Outlined.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = destinationDisplayName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (destinationUri != null) "Custom SAF folder" else "Default app storage",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    OutlinedButton(onClick = { folderPicker.launch(null) }) {
+                                        Text("Change Folder")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. Quality & Settings Card
                 if (selectedType.category == "Image") {
                     item(key = "quality_card") {
                         Box(modifier = Modifier.slydeListItemMotion(listState, "quality_card")) {
@@ -223,7 +280,7 @@ fun FileConverterScreen(
                     }
                 }
 
-                // 4. Action & Progress
+                // 5. Action & Progress
                 item(key = "action_card") {
                     Box(modifier = Modifier.slydeListItemMotion(listState, "action_card")) {
                         GlassCard(cornerRadius = 20.dp, contentPadding = PaddingValues(16.dp)) {
@@ -249,50 +306,89 @@ fun FileConverterScreen(
                                             progressFraction = 0.1f
                                             scope.launch(Dispatchers.IO) {
                                                 runCatching {
-                                                    progressFraction = 0.4f
+                                                    progressFraction = 0.3f
                                                     val inputStream = context.contentResolver.openInputStream(uri)
                                                         ?: throw IllegalStateException("Could not open source file stream.")
-                                                    val outDir = File(context.getExternalFilesDir(null), "ConvertedFiles")
-                                                    if (!outDir.exists()) outDir.mkdirs()
-
+                                                    
                                                     val outName = "converted_${System.currentTimeMillis()}_${selectedFileName?.substringBeforeLast('.') ?: "file"}"
-                                                    val outFile = when (selectedType) {
-                                                        ConversionType.IMAGE_JPEG, ConversionType.IMAGE_PNG, ConversionType.IMAGE_WEBP -> {
-                                                            val bmp = BitmapFactory.decodeStream(inputStream)
-                                                                ?: throw IllegalStateException("Failed to decode image bitmap.")
-                                                            val ext = when (selectedType) {
-                                                                ConversionType.IMAGE_JPEG -> "jpg"
-                                                                ConversionType.IMAGE_PNG -> "png"
-                                                                else -> "webp"
-                                                                }
-                                                            val format = when (selectedType) {
-                                                                ConversionType.IMAGE_JPEG -> Bitmap.CompressFormat.JPEG
-                                                                ConversionType.IMAGE_PNG -> Bitmap.CompressFormat.PNG
-                                                                else -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                                                                    Bitmap.CompressFormat.WEBP_LOSSY
-                                                                } else {
-                                                                    @Suppress("DEPRECATION")
-                                                                    Bitmap.CompressFormat.WEBP
-                                                                }
-                                                            }
-                                                            val dest = File(outDir, "$outName.$ext")
-                                                            FileOutputStream(dest).use { fos ->
-                                                                bmp.compress(format, qualityPercent.toInt(), fos)
-                                                            }
-                                                            dest
-                                                        }
-                                                        else -> {
-                                                            val dest = File(outDir, "$outName.txt")
-                                                            FileOutputStream(dest).use { fos ->
-                                                                inputStream.copyTo(fos)
-                                                            }
-                                                            dest
-                                                        }
+                                                    val ext = when (selectedType) {
+                                                        ConversionType.IMAGE_JPEG -> "jpg"
+                                                        ConversionType.IMAGE_PNG -> "png"
+                                                        ConversionType.IMAGE_WEBP -> "webp"
+                                                        else -> "txt"
                                                     }
+                                                    val mimeType = when (ext) {
+                                                        "jpg", "jpeg" -> "image/jpeg"
+                                                        "png" -> "image/png"
+                                                        "webp" -> "image/webp"
+                                                        else -> "text/plain"
+                                                    }
+
+                                                    progressFraction = 0.6f
+                                                    val targetTreeUri = destinationUri
+                                                    val savedLocationStr: String
+
+                                                    if (targetTreeUri != null) {
+                                                        val parentDoc = DocumentFile.fromTreeUri(context, targetTreeUri)
+                                                            ?: throw IllegalStateException("Cannot access selected destination folder.")
+                                                        val createdDoc = parentDoc.createFile(mimeType, "$outName.$ext")
+                                                            ?: throw IllegalStateException("Failed to create file in destination folder.")
+                                                        context.contentResolver.openOutputStream(createdDoc.uri)?.use { fos ->
+                                                            when (selectedType) {
+                                                                ConversionType.IMAGE_JPEG, ConversionType.IMAGE_PNG, ConversionType.IMAGE_WEBP -> {
+                                                                    val bmp = BitmapFactory.decodeStream(inputStream)
+                                                                        ?: throw IllegalStateException("Failed to decode image bitmap.")
+                                                                    val format = when (selectedType) {
+                                                                        ConversionType.IMAGE_JPEG -> Bitmap.CompressFormat.JPEG
+                                                                        ConversionType.IMAGE_PNG -> Bitmap.CompressFormat.PNG
+                                                                        else -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                                                            Bitmap.CompressFormat.WEBP_LOSSY
+                                                                        } else {
+                                                                            @Suppress("DEPRECATION")
+                                                                            Bitmap.CompressFormat.WEBP
+                                                                        }
+                                                                    }
+                                                                    bmp.compress(format, qualityPercent.toInt(), fos)
+                                                                }
+                                                                else -> {
+                                                                    inputStream.copyTo(fos)
+                                                                }
+                                                            }
+                                                        }
+                                                        savedLocationStr = createdDoc.uri.toString()
+                                                    } else {
+                                                        val outDir = File(context.getExternalFilesDir(null), "ConvertedFiles")
+                                                        if (!outDir.exists()) outDir.mkdirs()
+                                                        val destFile = File(outDir, "$outName.$ext")
+                                                        FileOutputStream(destFile).use { fos ->
+                                                            when (selectedType) {
+                                                                ConversionType.IMAGE_JPEG, ConversionType.IMAGE_PNG, ConversionType.IMAGE_WEBP -> {
+                                                                    val bmp = BitmapFactory.decodeStream(inputStream)
+                                                                        ?: throw IllegalStateException("Failed to decode image bitmap.")
+                                                                    val format = when (selectedType) {
+                                                                        ConversionType.IMAGE_JPEG -> Bitmap.CompressFormat.JPEG
+                                                                        ConversionType.IMAGE_PNG -> Bitmap.CompressFormat.PNG
+                                                                        else -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                                                            Bitmap.CompressFormat.WEBP_LOSSY
+                                                                        } else {
+                                                                            @Suppress("DEPRECATION")
+                                                                            Bitmap.CompressFormat.WEBP
+                                                                        }
+                                                                    }
+                                                                    bmp.compress(format, qualityPercent.toInt(), fos)
+                                                                }
+                                                                else -> {
+                                                                    inputStream.copyTo(fos)
+                                                                }
+                                                            }
+                                                        }
+                                                        savedLocationStr = destFile.absolutePath
+                                                    }
+
                                                     progressFraction = 1f
                                                     withContext(Dispatchers.Main) {
                                                         isConverting = false
-                                                        successMessage = "Saved converted file to ${outFile.absolutePath}"
+                                                        successMessage = "Successfully saved to: $savedLocationStr"
                                                         snackbarHostState.showSnackbar("Conversion completed successfully!")
                                                     }
                                                 }.onFailure { err ->

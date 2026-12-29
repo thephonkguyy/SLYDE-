@@ -214,11 +214,12 @@ private fun AutomationRuleCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     TextButton(
                         onClick = onRunNow,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                         modifier = Modifier.testTag("run_${rule.id}")
                     ) {
                         Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Run Now")
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text("Run Now", maxLines = 1, softWrap = false)
                     }
                     IconButton(
                         onClick = onDelete,
