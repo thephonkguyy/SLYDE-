@@ -585,7 +585,7 @@ fun SelectFoldersBottomSheet(
                                             Icon(Icons.Outlined.Refresh, contentDescription = "Refresh ${folder.displayName}", modifier = Modifier.size(18.dp))
                                         }
                                         IconButton(onClick = { onRemoveFolder(folder.uriString) }) {
-                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove ${folder.displayName}", tint = AccentDanger, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove ${folder.displayName}", tint = AccentDanger, modifier = Modifier.size(22.dp))
                                         }
                                     }
                                 }

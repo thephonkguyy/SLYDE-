@@ -164,6 +164,7 @@ fun AboutSlydeScreen(
     onDownloadUpdate: (GithubReleaseInfo) -> Unit = {},
     onInspectDownloadedApk: (File) -> Unit = {},
     onOpenInstagram: (() -> Unit)? = null,
+    onOpenAppUpdates: (() -> Unit)? = null,
     onShowMessage: (String) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
@@ -332,6 +333,48 @@ fun AboutSlydeScreen(
                                 AboutMetaRow("Build Number", appMeta.versionCode.toString())
                                 AboutMetaRow("Build Type", appMeta.buildType)
                                 AboutMetaRow("Target Android API", "API ${appMeta.targetSdk}")
+                            }
+                        }
+
+                        // App Updates (Settings -> About -> App Updates)
+                        if (onOpenAppUpdates != null) {
+                            item(key = "about_app_updates") {
+                                GlassCard(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("about_app_updates_card"),
+                                    cornerRadius = 22.dp,
+                                    onClick = onOpenAppUpdates
+                                ) {
+                                    AboutSectionTitle(
+                                        icon = Icons.Outlined.Download,
+                                        title = "App Updates"
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = when (updateState) {
+                                            is AppUpdateState.UpdateAvailable -> "Update available: v${updateState.release.versionName}"
+                                            is AppUpdateState.UpToDate -> "You're up to date (v${updateState.currentVersion})"
+                                            is AppUpdateState.Checking -> "Checking GitHub Releases…"
+                                            is AppUpdateState.ReadyToInstall -> "Verified update ready to install"
+                                            else -> "Check GitHub Releases (thephonkguyy/SLYDE-) for verified updates."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Button(
+                                        onClick = onOpenAppUpdates,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("about_open_app_updates_button")
+                                    ) {
+                                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Open App Updates")
+                                    }
+                                }
                             }
                         }
 

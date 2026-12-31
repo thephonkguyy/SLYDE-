@@ -60,6 +60,11 @@ class UniversalFilesApp : Application(), ImageLoaderFactory {
             }.onFailure { err ->
                 Log.w("UniversalFilesApp", "Startup notification setup failed", err)
             }
+            runCatching {
+                com.example.data.installer.AppUpdateScheduler.syncSchedule(this@UniversalFilesApp, enabled = true)
+            }.onFailure { err ->
+                Log.w("UniversalFilesApp", "Startup update scheduler setup failed", err)
+            }
         }
     }
 

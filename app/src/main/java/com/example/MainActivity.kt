@@ -134,6 +134,7 @@ import android.os.Build
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.core.content.ContextCompat
 import com.example.ui.screens.AboutSlydeScreen
+import com.example.ui.screens.AppUpdatesScreen
 import com.example.ui.screens.ArchiveViewerScreen
 import com.example.ui.screens.AudioMiniPlayerBar
 import com.example.ui.screens.BinScreen
@@ -408,6 +409,12 @@ private fun SlydeFixRoot(
     val generatedRecoveryKey by viewModel.generatedRecoveryKey.collectAsStateWithLifecycle()
     val pendingVaultRestoreEntries by viewModel.pendingVaultRestoreEntries.collectAsStateWithLifecycle()
     val bulkVaultLockProgress by viewModel.bulkVaultLockProgress.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val appUpdateMetadata by viewModel.appUpdateMetadata.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        viewModel.checkForAppUpdatesOnLaunch()
+    }
 
     var extraInfoMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var showQuickActionSheet by remember { mutableStateOf(false) }
@@ -619,6 +626,7 @@ private fun SlydeFixRoot(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         viewModel.recheckPackageInstallPermission()
+        viewModel.recheckAppUpdateInstallPermission()
     }
 
     var pendingExternalSaveItem by remember { mutableStateOf<FileItem?>(null) }
@@ -1310,6 +1318,9 @@ private fun SlydeFixRoot(
                         onOpenAbout = {
                             SlydeNavigator.navigateSingleTop(navController, Routes.ABOUT)
                         },
+                        onOpenAppUpdates = {
+                            SlydeNavigator.navigateSingleTop(navController, Routes.APP_UPDATES)
+                        },
                         onShowTutorialAgain = {
                             viewModel.openTutorialManually()
                         }
@@ -1610,6 +1621,37 @@ private fun SlydeFixRoot(
                 composable(Routes.ABOUT) {
                     AboutSlydeScreen(
                         onBack = { SlydeNavigator.navigateBackSafely(navController) },
+                        updateState = appUpdateState,
+                        onOpenAppUpdates = {
+                            SlydeNavigator.navigateSingleTop(navController, Routes.APP_UPDATES)
+                        },
+                        onShowMessage = { msg -> viewModel.showMessage(msg) }
+                    )
+                }
+
+                composable(Routes.APP_UPDATES) {
+                    val installedIdentity = remember(context) {
+                        viewModel.appUpdateManager.getInstalledIdentity()
+                    }
+                    AppUpdatesScreen(
+                        installedIdentity = installedIdentity,
+                        updateState = appUpdateState,
+                        metadata = appUpdateMetadata,
+                        onBack = { SlydeNavigator.navigateBackSafely(navController) },
+                        onCheckForUpdates = { viewModel.checkForAppUpdates(manual = true) },
+                        onDownloadUpdate = { release -> viewModel.downloadAppUpdate(release) },
+                        onCancelDownload = { viewModel.cancelAppUpdateDownload() },
+                        onRetryDownload = { viewModel.retryAppUpdateDownload() },
+                        onInstallUpdate = { release, apkFile ->
+                            viewModel.installVerifiedAppUpdate(release, apkFile)
+                        },
+                        onRequestInstallPermission = {
+                            runCatching {
+                                unknownSourcesLauncher.launch(viewModel.createAppUpdateUnknownSourcesIntent())
+                            }.onFailure {
+                                viewModel.showMessage("Unable to open Install Unknown Apps settings.")
+                            }
+                        },
                         onShowMessage = { msg -> viewModel.showMessage(msg) }
                     )
                 }

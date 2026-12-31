@@ -12,4 +12,7 @@
     <cache-path
         name="apk_installer"
         path="apk_installer" />
+    <cache-path
+        name="app_updates"
+        path="app_updates" />
 </paths>

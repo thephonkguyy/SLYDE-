@@ -173,78 +173,7 @@ fun Modifier.slydeListItemMotion(
     enabled: Boolean = true,
     maxScale: Float = if (isHorizontal) ClassicScrollDefaults.HORIZONTAL_MAX_SCALE else ClassicScrollDefaults.LIST_MAX_SCALE,
     maxShiftDp: Dp = if (isHorizontal) ClassicScrollDefaults.HORIZONTAL_MAX_SHIFT else ClassicScrollDefaults.LIST_MAX_SHIFT
-): Modifier = composed {
-    val motion = LocalSlydeMotion.current
-    val animationsEnabled = enabled && LocalAnimationsEnabled.current && motion.effectiveAnimationsEnabled
-    if (!animationsEnabled || motion.scrollAmplitudeScale <= 0f) return@composed this
-
-    val safeMaxScale = maxScale.coerceAtMost(ClassicScrollDefaults.HARD_MAX_SCALE)
-    val safeMaxShiftDp = maxShiftDp.coerceAtMost(2.dp)
-    val maxShiftPx = with(LocalDensity.current) { safeMaxShiftDp.toPx() }
-    val amplitude = motion.scrollAmplitudeScale
-
-    this.graphicsLayer {
-        val layoutInfo = state.layoutInfo
-        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == itemKey }
-            ?: return@graphicsLayer
-        val vpStart = layoutInfo.viewportStartOffset.toFloat()
-        val vpSize = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).toFloat()
-        if (vpSize <= 0f) return@graphicsLayer
-
-        val scrolling = state.isScrollInProgress
-        val itemStart = itemInfo.offset.toFloat()
-        val itemSize = itemInfo.size.toFloat()
-
-        val scale = if (scrolling) {
-            computeDynamicScale(
-                itemStart = itemStart,
-                itemSize = itemSize,
-                viewportStart = vpStart,
-                viewportSize = vpSize,
-                maxScale = safeMaxScale,
-                amplitudeScale = amplitude,
-                focalFraction = 0.50f
-            )
-        } else {
-            1f
-        }
-        val shift = if (scrolling) {
-            computeDirectionalTranslation(
-                itemStart = itemStart,
-                itemSize = itemSize,
-                viewportStart = vpStart,
-                viewportSize = vpSize,
-                maxShiftPx = maxShiftPx,
-                amplitudeScale = amplitude
-            )
-        } else {
-            0f
-        }
-        val itemAlpha = if (scrolling) {
-            computeEdgeRevealAlpha(
-                itemStart = itemStart,
-                itemSize = itemSize,
-                viewportStart = vpStart,
-                viewportSize = vpSize,
-                amplitudeScale = amplitude
-            )
-        } else {
-            1f
-        }
-
-        transformOrigin = TransformOrigin.Center
-        scaleX = scale
-        scaleY = scale
-        alpha = itemAlpha
-        if (isHorizontal) {
-            translationX = shift
-            translationY = 0f
-        } else {
-            translationX = 0f
-            translationY = shift
-        }
-    }
-}
+): Modifier = this
 
 /**
  * Classic GPU-only scroll motion modifier for [LazyVerticalGrid] items.
@@ -256,73 +185,7 @@ fun Modifier.slydeGridItemMotion(
     enabled: Boolean = true,
     maxScale: Float = ClassicScrollDefaults.GRID_MAX_SCALE,
     maxShiftDp: Dp = ClassicScrollDefaults.GRID_MAX_SHIFT
-): Modifier = composed {
-    val motion = LocalSlydeMotion.current
-    val animationsEnabled = enabled && LocalAnimationsEnabled.current && motion.effectiveAnimationsEnabled
-    if (!animationsEnabled || motion.scrollAmplitudeScale <= 0f) return@composed this
-
-    val safeMaxScale = maxScale.coerceAtMost(ClassicScrollDefaults.HARD_MAX_SCALE)
-    val safeMaxShiftDp = maxShiftDp.coerceAtMost(1.5.dp)
-    val maxShiftPx = with(LocalDensity.current) { safeMaxShiftDp.toPx() }
-    val amplitude = motion.scrollAmplitudeScale
-
-    this.graphicsLayer {
-        val layoutInfo = state.layoutInfo
-        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == itemKey }
-            ?: return@graphicsLayer
-        val vpStart = layoutInfo.viewportStartOffset.toFloat()
-        val vpSize = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).toFloat()
-        if (vpSize <= 0f) return@graphicsLayer
-
-        val scrolling = state.isScrollInProgress
-        val itemStart = itemInfo.offset.y.toFloat()
-        val itemSize = itemInfo.size.height.toFloat()
-
-        val scale = if (scrolling) {
-            computeDynamicScale(
-                itemStart = itemStart,
-                itemSize = itemSize,
-                viewportStart = vpStart,
-                viewportSize = vpSize,
-                maxScale = safeMaxScale,
-                amplitudeScale = amplitude,
-                focalFraction = 0.50f
-            )
-        } else {
-            1f
-        }
-        val shift = if (scrolling) {
-            computeDirectionalTranslation(
-                itemStart = itemStart,
-                itemSize = itemSize,
-                viewportStart = vpStart,
-                viewportSize = vpSize,
-                maxShiftPx = maxShiftPx,
-                amplitudeScale = amplitude
-            )
-        } else {
-            0f
-        }
-        val itemAlpha = if (scrolling) {
-            computeEdgeRevealAlpha(
-                itemStart = itemStart,
-                itemSize = itemSize,
-                viewportStart = vpStart,
-                viewportSize = vpSize,
-                amplitudeScale = amplitude
-            )
-        } else {
-            1f
-        }
-
-        transformOrigin = TransformOrigin.Center
-        scaleX = scale
-        scaleY = scale
-        alpha = itemAlpha
-        translationX = 0f
-        translationY = shift
-    }
-}
+): Modifier = this
 
 /**
  * Minimal, thin, rounded, draggable vertical scrollbar overlay for [LazyListState].

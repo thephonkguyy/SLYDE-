@@ -75,6 +75,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,7 +113,6 @@ import com.example.model.ViewLayout
 import com.example.ui.components.GlassCard
 import com.example.ui.components.LocalSlydeMotion
 import com.example.ui.components.ObsidianSegmentedControl
-import com.example.ui.components.slydeListItemMotion
 import com.example.ui.theme.AccentSuccess
 import com.example.ui.theme.AccentWarning
 import com.example.ui.theme.ElectricBlue
@@ -215,6 +215,8 @@ fun SettingsScreen(
     onOpenAutomationCenter: () -> Unit = {},
     // About SLYDE & Credits
     onOpenAbout: () -> Unit = {},
+    // App Updates (GitHub Releases)
+    onOpenAppUpdates: () -> Unit = {},
     // Tutorial
     onShowTutorialAgain: () -> Unit = {}
 ) {
@@ -223,23 +225,23 @@ fun SettingsScreen(
     val listState = rememberLazyListState()
     val displayInfo = remember(context) { DisplayRefreshRateHelper.queryDisplayInfo(context) }
 
-    var expandAppearance by remember { mutableStateOf(true) }
-    var expandMotion by remember { mutableStateOf(false) }
-    var expandGeneral by remember { mutableStateOf(false) }
-    var expandCleaner by remember { mutableStateOf(false) }
-    var expandDeletion by remember { mutableStateOf(false) }
-    var expandGallery by remember { mutableStateOf(false) }
-    var expandVideo by remember { mutableStateOf(false) }
-    var expandFiles by remember { mutableStateOf(false) }
-    var expandStorageVisibility by remember { mutableStateOf(false) }
-    var expandPrivateVault by remember { mutableStateOf(false) }
-    var expandStorage by remember { mutableStateOf(false) }
-    var expandPrivacy by remember { mutableStateOf(false) }
-    var expandAbout by remember { mutableStateOf(false) }
-    var expandDevice by remember { mutableStateOf(false) }
-    var expandFileTools by remember { mutableStateOf(false) }
-    var expandUtilities by remember { mutableStateOf(false) }
-    var expandSecurity by remember { mutableStateOf(false) }
+    var expandAppearance by rememberSaveable { mutableStateOf(true) }
+    var expandMotion by rememberSaveable { mutableStateOf(false) }
+    var expandGeneral by rememberSaveable { mutableStateOf(false) }
+    var expandCleaner by rememberSaveable { mutableStateOf(false) }
+    var expandDeletion by rememberSaveable { mutableStateOf(false) }
+    var expandGallery by rememberSaveable { mutableStateOf(false) }
+    var expandVideo by rememberSaveable { mutableStateOf(false) }
+    var expandFiles by rememberSaveable { mutableStateOf(false) }
+    var expandStorageVisibility by rememberSaveable { mutableStateOf(false) }
+    var expandPrivateVault by rememberSaveable { mutableStateOf(false) }
+    var expandStorage by rememberSaveable { mutableStateOf(false) }
+    var expandPrivacy by rememberSaveable { mutableStateOf(false) }
+    var expandAbout by rememberSaveable { mutableStateOf(false) }
+    var expandDevice by rememberSaveable { mutableStateOf(false) }
+    var expandFileTools by rememberSaveable { mutableStateOf(false) }
+    var expandUtilities by rememberSaveable { mutableStateOf(false) }
+    var expandSecurity by rememberSaveable { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
@@ -253,7 +255,7 @@ fun SettingsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "settings_header") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 4.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -299,7 +301,7 @@ fun SettingsScreen(
         }
 
         // NOTIFICATIONS
-        item {
+        item(key = "settings_notifications") {
             GlassCard(cornerRadius = 22.dp, contentPadding = PaddingValues(0.dp)) {
                 Row(
                     modifier = Modifier
@@ -366,7 +368,7 @@ fun SettingsScreen(
         }
 
         // APPEARANCE
-        item {
+        item(key = "settings_appearance") {
             ExpandableSettingsSection(
                 icon = Icons.Outlined.Palette,
                 title = "Appearance",
@@ -472,9 +474,7 @@ fun SettingsScreen(
                 subtitle = "${settings.animationIntensity.label} • ${settings.motionPerformanceMode.shortLabel} • Display ${displayInfo.activeLabel}",
                 expanded = expandMotion,
                 animationsEnabled = settings.animationsEnabled,
-                modifier = Modifier
-                    .slydeListItemMotion(listState, "settings_motion")
-                    .testTag("settings_motion_section"),
+                modifier = Modifier.testTag("settings_motion_section"),
                 onToggle = { expandMotion = !expandMotion }
             ) {
                 // Real display capability readout
@@ -597,7 +597,7 @@ fun SettingsScreen(
         }
 
         // GENERAL
-        item {
+        item(key = "settings_general") {
             ExpandableSettingsSection(
                 icon = Icons.Outlined.Tune,
                 title = "General",
@@ -630,7 +630,7 @@ fun SettingsScreen(
         }
 
         // CLEANER
-        item {
+        item(key = "settings_cleaner") {
             ExpandableSettingsSection(
                 icon = Icons.Outlined.AutoAwesome,
                 title = "Swipe Cleaner",
@@ -690,7 +690,7 @@ fun SettingsScreen(
         }
 
         // DELETION
-        item {
+        item(key = "settings_deletion") {
             ExpandableSettingsSection(
                 icon = Icons.Outlined.DeleteOutline,
                 title = "Deletion & Trash",
@@ -707,7 +707,7 @@ fun SettingsScreen(
         }
 
         // GALLERY
-        item {
+        item(key = "settings_gallery") {
             ExpandableSettingsSection(
                 icon = Icons.Outlined.PhotoLibrary,
                 title = "Media Gallery",
@@ -757,7 +757,7 @@ fun SettingsScreen(
         }
 
         // VIDEO & MEDIA PLAYER
-        item {
+        item(key = "settings_video") {
             ExpandableSettingsSection(
                 icon = Icons.Outlined.VideoLibrary,
                 title = "Media Player",
@@ -792,7 +792,7 @@ fun SettingsScreen(
         }
 
         // FILES
-        item {
+        item(key = "settings_files") {
             ExpandableSettingsSection(
                 icon = Icons.Outlined.Folder,
                 title = "File Explorer",
@@ -808,7 +808,7 @@ fun SettingsScreen(
         }
 
         // STORAGE VISIBILITY
-        item {
+        item(key = "settings_storage_visibility") {
             val vis = settings.storageVisibility
             ExpandableSettingsSection(
                 icon = Icons.Outlined.Lock,
@@ -852,7 +852,7 @@ fun SettingsScreen(
         }
 
         // PRIVATE VAULT
-        item {
+        item(key = "settings_private_vault") {
             ExpandableSettingsSection(
                 icon = Icons.Outlined.Lock,
                 title = "Private Vault",
@@ -906,7 +906,7 @@ fun SettingsScreen(
         }
 
         // STORAGE
-        item {
+        item(key = "settings_storage") {
             ExpandableSettingsSection(
                 icon = Icons.Outlined.Storage,
                 title = "Storage & Temporary Files",
@@ -959,7 +959,12 @@ fun SettingsScreen(
                             Icon(Icons.Outlined.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                             Text(folder.displayName, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             IconButton(onClick = { onRemoveSafFolder(folder.uriString) }) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove ${folder.displayName}", modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Remove ${folder.displayName}",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
                         }
                     }
@@ -968,7 +973,7 @@ fun SettingsScreen(
         }
 
         // DEVICE & SYSTEM
-        item {
+        item(key = "settings_device") {
             ExpandableSettingsSection(
                 icon = Icons.Outlined.Memory,
                 title = "Device & System",
@@ -997,7 +1002,7 @@ fun SettingsScreen(
         }
 
         // FILE TOOLS
-        item {
+        item(key = "settings_file_tools") {
             ExpandableSettingsSection(
                 icon = Icons.Outlined.Refresh,
                 title = "File Tools & Workspace",
@@ -1018,7 +1023,7 @@ fun SettingsScreen(
         }
 
         // UTILITIES & AUTOMATION
-        item {
+        item(key = "settings_utilities") {
             ExpandableSettingsSection(
                 icon = Icons.Outlined.AutoAwesome,
                 title = "Utilities & Automation",
@@ -1054,7 +1059,7 @@ fun SettingsScreen(
         }
 
         // PRIVACY & SECURITY
-        item {
+        item(key = "settings_security") {
             ExpandableSettingsSection(
                 icon = Icons.Outlined.Shield,
                 title = "Privacy & Security",
@@ -1081,7 +1086,7 @@ fun SettingsScreen(
         }
 
         // PRIVACY
-        item {
+        item(key = "settings_privacy") {
             ExpandableSettingsSection(
                 icon = Icons.Outlined.Shield,
                 title = "Privacy",
@@ -1090,7 +1095,7 @@ fun SettingsScreen(
                 animationsEnabled = settings.animationsEnabled,
                 onToggle = { expandPrivacy = !expandPrivacy }
             ) {
-                SettingsInfoRow(Icons.Outlined.Shield, "Strict offline operation", "Declares zero INTERNET permission. Files never leave your device.")
+                SettingsInfoRow(Icons.Outlined.Shield, "Offline-first operation", "Internet is used only for GitHub update checks and APK downloads. Your files never leave your device.")
                 SettingsInfoRow(Icons.Outlined.Lock, "Zero accounts or cloud sync", "All swipe decisions, favorites, playback resume points, and settings remain local.")
                 SettingsActionRow(Icons.Outlined.Info, "Manage system permissions", "Open Android app settings", true, onOpenAppSettings)
             }
@@ -1104,9 +1109,7 @@ fun SettingsScreen(
                 subtitle = "SLYDE • Your media. Your space. • Created by Pranav",
                 expanded = expandAbout,
                 animationsEnabled = settings.animationsEnabled,
-                modifier = Modifier
-                    .slydeListItemMotion(listState, "settings_about")
-                    .testTag("settings_about_section"),
+                modifier = Modifier.testTag("settings_about_section"),
                 onToggle = { expandAbout = !expandAbout }
             ) {
                 Text(
@@ -1135,6 +1138,14 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 HorizontalDivider(Modifier.padding(vertical = 10.dp), color = glass.glassBorder)
+                SettingsActionRow(
+                    icon = Icons.Outlined.Refresh,
+                    title = "App Updates",
+                    subtitle = "Check GitHub Releases, release notes & verified APK updates",
+                    showChevron = true,
+                    testTag = "open_app_updates_button",
+                    onClick = onOpenAppUpdates
+                )
                 SettingsActionRow(
                     icon = Icons.Outlined.Info,
                     title = "About SLYDE & Credits",

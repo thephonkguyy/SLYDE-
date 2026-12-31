@@ -50,4 +50,5 @@ object Routes {
     const val FILE_CONVERTER = "file_converter"
     const val AUTOMATION_CENTER = "automation_center"
     const val ABOUT = "about"
+    const val APP_UPDATES = "app_updates"
 }

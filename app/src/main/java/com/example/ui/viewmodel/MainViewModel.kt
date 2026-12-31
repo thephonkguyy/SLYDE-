@@ -455,6 +455,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val transferState: StateFlow<TransferProgressState> = fileTransferManager.state
     val appUpdateManager = AppUpdateManager(application)
     val appUpdateState: StateFlow<AppUpdateState> = appUpdateManager.state
+    val appUpdateMetadata: StateFlow<com.example.data.installer.UpdateCheckMetadata> = appUpdateManager.metadata
 
     private val _folderSizes = MutableStateFlow<Map<String, Long>>(emptyMap())
     val folderSizes: StateFlow<Map<String, Long>> = _folderSizes.asStateFlow()
@@ -3991,6 +3992,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _pendingNotificationRoute.value = null
     }
 
+    fun checkForAppUpdatesOnLaunch() {
+        if (!appUpdateManager.shouldRunAutoCheck()) return
+        viewModelScope.launch {
+            appUpdateManager.checkForUpdates(manual = false)
+        }
+    }
+
     fun checkForAppUpdates(manual: Boolean = true) {
         viewModelScope.launch {
             appUpdateManager.checkForUpdates(manual)
@@ -3998,10 +4006,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadAppUpdate(release: GithubReleaseInfo) {
+        appUpdateManager.startDownload(release)
+    }
+
+    fun cancelAppUpdateDownload() {
+        appUpdateManager.cancelDownload()
+    }
+
+    fun retryAppUpdateDownload() {
+        appUpdateManager.retryDownload()
+    }
+
+    fun installVerifiedAppUpdate(release: GithubReleaseInfo, apkFile: java.io.File) {
         viewModelScope.launch {
-            appUpdateManager.downloadUpdate(release)
+            appUpdateManager.installVerifiedUpdate(release, apkFile)
         }
     }
+
+    fun recheckAppUpdateInstallPermission() {
+        viewModelScope.launch {
+            appUpdateManager.recheckInstallPermissionAndContinue()
+        }
+    }
+
+    fun createAppUpdateUnknownSourcesIntent(): Intent =
+        appUpdateManager.createUnknownSourcesSettingsIntent()
 
     fun resetAppUpdateState() {
         appUpdateManager.resetState()

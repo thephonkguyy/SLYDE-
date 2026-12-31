@@ -13,12 +13,15 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.*
@@ -44,7 +47,6 @@ import com.example.data.installer.PreparedAppPackage
 import com.example.model.FileFormatUtils
 import com.example.ui.components.AmbientBackdrop
 import com.example.ui.components.GlassCard
-import com.example.ui.components.slydeListItemMotion
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.LocalGlassTokens
@@ -161,46 +163,123 @@ fun AppManagerScreen(
                 .testTag("app_manager_screen")
         ) {
             val listState = rememberLazyListState()
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 160.dp,
-                    bottom = 40.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
             ) {
-                if (isLoading) {
-                    item {
-                        Box(
+                // Header sits strictly above LazyColumn so content never overlaps it
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = glass.glassSurfaceElevated,
+                    border = BorderStroke(1.dp, glass.glassBorderStrong),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .testTag("app_manager_header")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IconButton(onClick = onBack, modifier = Modifier.testTag("app_manager_back")) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "App Manager",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${apps.size} installed applications",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search installed apps…") },
+                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(220.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                } else if (filteredApps.isEmpty()) {
-                    item {
-                        Box(
+                                .testTag("app_search_input")
+                        )
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(220.dp),
-                            contentAlignment = Alignment.Center
+                                .horizontalScroll(rememberScrollState())
                         ) {
-                            Text(
-                                text = "No applications found",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            AppFilter.entries.forEach { f ->
+                                FilterChip(
+                                    selected = filterType == f,
+                                    onClick = { filterType = f },
+                                    label = { Text(f.label, maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.testTag("filter_chip_${f.name.lowercase()}")
+                                )
+                            }
                         }
                     }
-                } else {
-                    items(filteredApps, key = { it.packageName }) { app ->
-                        Box(modifier = Modifier.slydeListItemMotion(listState, app.packageName)) {
+                }
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .testTag("app_manager_list"),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 6.dp,
+                        bottom = 40.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (isLoading) {
+                        item(key = "apps_loading") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(220.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    } else if (filteredApps.isEmpty()) {
+                        item(key = "apps_empty") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(220.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No applications found",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        items(filteredApps, key = { it.packageName }) { app ->
                             AppCard(
                                 app = app,
                                 onClick = { selectedApp = app },
@@ -214,75 +293,6 @@ fun AppManagerScreen(
                                         }
                                     }
                                 }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Top Header & Search/Filter Bar
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = glass.glassSurfaceElevated,
-                border = BorderStroke(1.dp, glass.glassBorderStrong),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        IconButton(onClick = onBack, modifier = Modifier.testTag("app_manager_back")) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "App Manager",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "${apps.size} installed applications",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search installed apps…") },
-                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("app_search_input")
-                    )
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        AppFilter.entries.forEach { f ->
-                            FilterChip(
-                                selected = filterType == f,
-                                onClick = { filterType = f },
-                                label = { Text(f.label) },
-                                modifier = Modifier.testTag("filter_chip_${f.name.lowercase()}")
                             )
                         }
                     }
@@ -303,11 +313,17 @@ fun AppManagerScreen(
     if (currentApp != null) {
         ModalBottomSheet(
             onDismissRequest = { selectedApp = null },
-            sheetState = rememberModalBottomSheetState()
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
-            AppActionSheetContent(
-                app = currentApp,
-                onDismiss = { selectedApp = null },
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+            ) {
+                AppActionSheetContent(
+                    app = currentApp,
+                    onDismiss = { selectedApp = null },
                 onOpen = {
                     selectedApp = null
                     runCatching {
@@ -385,6 +401,7 @@ fun AppManagerScreen(
                     }
                 }
             )
+            }
         }
     }
 
@@ -526,17 +543,20 @@ internal fun AppActionSheetContent(
         ActionSheetButton(
             imageVector = Icons.Rounded.PlayArrow,
             label = "Open Application",
-            onClick = onOpen
+            onClick = onOpen,
+            modifier = Modifier.testTag("action_open_application")
         )
         ActionSheetButton(
             imageVector = Icons.Outlined.Settings,
             label = "App System Settings",
-            onClick = onSettings
+            onClick = onSettings,
+            modifier = Modifier.testTag("action_app_settings")
         )
         ActionSheetButton(
             imageVector = Icons.Outlined.Download,
             label = "Export APK File",
-            onClick = onExportApk
+            onClick = onExportApk,
+            modifier = Modifier.testTag("action_export_apk")
         )
         ActionSheetButton(
             imageVector = Icons.Outlined.Edit,
@@ -549,7 +569,8 @@ internal fun AppActionSheetContent(
                 imageVector = Icons.Outlined.Delete,
                 label = "Uninstall Application",
                 tint = MaterialTheme.colorScheme.error,
-                onClick = onUninstall
+                onClick = onUninstall,
+                modifier = Modifier.testTag("action_uninstall_application")
             )
         }
 
