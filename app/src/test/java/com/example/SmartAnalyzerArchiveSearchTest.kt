@@ -57,8 +57,8 @@ class SmartAnalyzerArchiveSearchTest {
 
         val tmpDir = Files.createTempDirectory("slyde_smart_test").toFile()
         try {
-            val largeFile = File(tmpDir, "huge.mp4").apply { writeBytes(ByteArray(30 * 1024 * 1024)) }
-            val item = sampleItem("huge.mp4", largeFile.absolutePath, category = FileCategory.VIDEO, size = largeFile.length())
+            val largeFile = File(tmpDir, "huge.mp4").apply { writeBytes(ByteArray(1024)) }
+            val item = sampleItem("huge.mp4", largeFile.absolutePath, category = FileCategory.VIDEO, size = 35 * 1024 * 1024L)
 
             val scan = scanner.runScan(emptyList(), listOf(item), listOf(item))
             assertEquals(1, scan.largeFiles.size)

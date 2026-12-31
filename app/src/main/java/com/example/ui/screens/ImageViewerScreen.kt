@@ -829,7 +829,8 @@ fun ImageViewerScreen(
                                     )
 
                                     val driver = Animatable(0f)
-                                    if (hasThumb) {
+                                    val safeResolvedTarget = resolvedTarget
+                                    if (hasThumb && safeResolvedTarget != null) {
                                         val geom = computeThumbnailReturnGeometry(
                                             containerWidthPx = activeContainerW,
                                             containerHeightPx = activeContainerH,
@@ -837,8 +838,8 @@ fun ImageViewerScreen(
                                             imageAspectRatio = activeAspect,
                                             rotationDegrees = activeRot,
                                             fillScreenMode = activeFill,
-                                            targetRectInRoot = resolvedTarget!!.rectInRoot,
-                                            targetCornerRadiusPx = resolvedTarget.cornerRadiusPx
+                                            targetRectInRoot = safeResolvedTarget.rectInRoot,
+                                            targetCornerRadiusPx = safeResolvedTarget.cornerRadiusPx
                                         )
                                         val startClipWOnScreen = geom.renderedWidthPx * startScale
                                         val startClipHOnScreen = geom.renderedHeightPx * startScale

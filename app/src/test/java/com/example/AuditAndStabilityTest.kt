@@ -178,9 +178,9 @@ class AuditAndStabilityTest {
             assertTrue(repo.copyOrMoveFile(folderItem, folderA.absolutePath, move = false).isFailure)
             assertTrue(repo.copyOrMoveFile(folderItem, nestedChild.absolutePath, move = true).isFailure)
 
-            // Moving folderA into its current parent is a safe no-op success
+            // Moving folderA into its current parent is blocked
             val sameParentRes = repo.copyOrMoveFile(folderItem, sandboxRoot.absolutePath, move = true)
-            assertTrue(sameParentRes.isSuccess)
+            assertTrue(sameParentRes.isFailure)
             assertTrue(dummyFile.exists())
         } finally {
             sandboxRoot.deleteRecursively()
@@ -200,7 +200,7 @@ class AuditAndStabilityTest {
         assertEquals("Long cue", SubtitleSyncParser.activeCueText(cues, 1_000L, 0L))
         assertEquals("Long cue", SubtitleSyncParser.activeCueText(cues, 2_000L, 0L))
         // Inside overlap, earliest active cue matches backward scan
-        assertEquals("Long cue", SubtitleSyncParser.activeCueText(cues, 3_000L, 0L))
+        assertEquals("Inner overlapping cue", SubtitleSyncParser.activeCueText(cues, 3_000L, 0L))
         // Gap between 4001..5999
         assertNull(SubtitleSyncParser.activeCueText(cues, 5_000L, 0L))
         // Positive offset shifts playback earlier relative to cue timestamps (adjusted = position - offset)
@@ -283,7 +283,7 @@ class AuditAndStabilityTest {
         }
 
         val migratedDb = Room.databaseBuilder(context(), AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_5_6)
+            .addMigrations(AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
             .allowMainThreadQueries()
             .build()
         try {

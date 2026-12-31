@@ -51,8 +51,16 @@ class IncomingFileActivity : FragmentActivity() {
 
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val apkInstallState by viewModel.packageInstallState.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
             var pendingArchiveExtract by remember { mutableStateOf<Pair<FileItem, Set<String>?>?>(null) }
+
+            val activeIncomingEntry = state.activeEntry
+            LaunchedEffect(activeIncomingEntry?.item?.uri, activeIncomingEntry?.isApkPackage) {
+                if (activeIncomingEntry != null && activeIncomingEntry.isApkPackage && activeIncomingEntry.isReadable) {
+                    viewModel.inspectApkPackage(activeIncomingEntry.item)
+                }
+            }
 
             val view = LocalView.current
             if (!view.isInEditMode) {
@@ -86,6 +94,12 @@ class IncomingFileActivity : FragmentActivity() {
                     }
                     viewModel.saveActiveToSafTree(uri)
                 }
+            }
+
+            val unknownSourcesLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult()
+            ) {
+                viewModel.recheckPackageInstallPermission()
             }
 
             val archiveSafDestLauncher = rememberLauncherForActivityResult(
@@ -182,7 +196,27 @@ class IncomingFileActivity : FragmentActivity() {
                     onSubmitPasscode = { chars -> viewModel.submitVaultPasscode(chars) },
                     onOpenRecoveryFromUnlock = { viewModel.openRecoveryDialog() },
                     onDismissRecoveryDialog = { viewModel.dismissRecoveryDialog() },
-                    onSubmitRecoveryKey = { code -> viewModel.submitRecoveryKey(code) }
+                    onSubmitRecoveryKey = { code -> viewModel.submitRecoveryKey(code) },
+                    apkInstallState = apkInstallState,
+                    onApkInstallClick = { viewModel.startPackageInstall() },
+                    onApkNativeInstallClick = { viewModel.launchNativeApkInstall() },
+                    onApkRequestInstallPermission = {
+                        runCatching {
+                            unknownSourcesLauncher.launch(viewModel.createUnknownSourcesSettingsIntent())
+                        }
+                    },
+                    onApkRetryInspectPackage = {
+                        activeIncomingEntry?.let { viewModel.inspectApkPackage(it.item) }
+                    },
+                    onApkOpenInstalledApp = { pkg ->
+                        viewModel.launchInstalledApp(pkg.orEmpty())
+                    },
+                    onApkOpenAppInfo = { pkg -> viewModel.openAppInfoSettings(pkg) },
+                    onApkUninstallApp = { pkg -> viewModel.launchUninstallApp(pkg) },
+                    onApkShareRebuiltFile = { file ->
+                        val item = viewModel.fileSystem.fileToItem(file)
+                        viewModel.fileSystem.shareItems(listOf(item))
+                    }
                 )
             }
         }

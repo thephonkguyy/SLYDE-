@@ -1,46 +1,125 @@
 package com.example.ui.screens
 
-import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Log
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.List
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.NoteAdd
+import androidx.compose.material.icons.outlined.RestoreFromTrash
+import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Preview
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.installer.ApkEditPlan
+import com.example.data.installer.ApkEditorEngine
+import com.example.data.installer.ApkEntryMeta
+import com.example.data.installer.ApkInspectSnapshot
+import com.example.data.installer.ApkRebuildResult
+import com.example.data.installer.PackageInstallState
 import com.example.data.storage.ArchiveEngine
-import com.example.data.storage.ArchiveInspectResult
 import com.example.model.FileFormatUtils
 import com.example.model.FileItem
 import com.example.ui.components.AmbientBackdrop
+import com.example.ui.components.ApkArchiveBrowseUtils
+import com.example.ui.components.ApkEntryPreviewDialog
+import com.example.ui.components.ApkManagementHeader
+import com.example.ui.components.ApkVirtualFolder
+import com.example.ui.components.CodeTextEditorDialog
 import com.example.ui.components.GlassCard
-import com.example.ui.components.slydeListItemMotion
+import com.example.ui.theme.AccentSuccess
 import com.example.ui.theme.AccentWarning
-import com.example.ui.theme.ElectricBlue
-import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.LocalGlassTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
+import java.util.zip.ZipEntry
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,33 +128,281 @@ fun ApkExplorerEditorScreen(
     onBack: () -> Unit,
     onPreviewEntry: (archiveItem: FileItem, entryName: String) -> Unit,
     onOpenExternal: () -> Unit,
-    onShare: () -> Unit
+    onShare: () -> Unit,
+    onShareRebuiltFile: ((File) -> Unit)? = null,
+    onOpenRebuiltFile: ((File) -> Unit)? = null,
+    initialEditMode: Boolean = false,
+    externalEditMode: Boolean? = null,
+    onEditModeChanged: ((Boolean) -> Unit)? = null,
+    showTopChrome: Boolean = true,
+    onExtractAll: (() -> Unit)? = null,
+    installState: PackageInstallState = PackageInstallState.Idle,
+    onInstallClick: () -> Unit = {},
+    onNativeInstallClick: () -> Unit = {},
+    onRequestInstallPermission: () -> Unit = {},
+    onRetryInspectPackage: () -> Unit = {},
+    onOpenInstalledApp: (String?) -> Unit = {},
+    onOpenAppInfo: (String) -> Unit = {},
+    onUninstallApp: (String) -> Unit = {}
 ) {
-    BackHandler(onBack = onBack)
     val context = LocalContext.current
     val glass = LocalGlassTokens.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var inspectResult by remember(item.uri) { mutableStateOf<ArchiveInspectResult?>(null) }
+    var snapshot by remember(item.uri) { mutableStateOf<ApkInspectSnapshot?>(null) }
     var error by remember(item.uri) { mutableStateOf<String?>(null) }
-    var isEditMode by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    var isRebuilding by remember { mutableStateOf(false) }
+    var localEditMode by remember(item.uri) { mutableStateOf(initialEditMode) }
+    val isEditMode = externalEditMode ?: localEditMode
+    val setEditMode: (Boolean) -> Unit = { next ->
+        localEditMode = next
+        onEditModeChanged?.invoke(next)
+    }
+
+    var searchQuery by remember(item.uri) { mutableStateOf("") }
+    var browseByFolders by remember(item.uri) { mutableStateOf(true) }
+    var currentDir by remember(item.uri) { mutableStateOf("") }
+    var selectedEntries by remember(item.uri) { mutableStateOf<Set<String>>(emptySet()) }
+    var selectionMode by remember(item.uri) { mutableStateOf(false) }
+
+    var isRebuilding by remember(item.uri) { mutableStateOf(false) }
+    var rebuildProgress by remember(item.uri) { mutableFloatStateOf(0f) }
+    var rebuildStage by remember(item.uri) { mutableStateOf("") }
+    var lastRebuildResult by remember(item.uri) { mutableStateOf<ApkRebuildResult?>(null) }
+    var signWithV1Key by remember(item.uri) { mutableStateOf(true) }
+    var isExtracting by remember(item.uri) { mutableStateOf(false) }
+
+    // Non-destructive staged edits
+    var deletedEntries by remember(item.uri) { mutableStateOf<Set<String>>(emptySet()) }
+    var renamedEntries by remember(item.uri) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var editedTextEntries by remember(item.uri) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var replacedBinaryEntries by remember(item.uri) { mutableStateOf<Map<String, ByteArray>>(emptyMap()) }
+    var addedFiles by remember(item.uri) { mutableStateOf<Map<String, ByteArray>>(emptyMap()) }
+    var addedDirectories by remember(item.uri) { mutableStateOf<Set<String>>(emptySet()) }
+
+    // Active sheets / dialogs
+    var previewingEntry by remember { mutableStateOf<ApkEntryMeta?>(null) }
+    var actionMenuEntry by remember { mutableStateOf<ApkEntryMeta?>(null) }
+    var infoEntry by remember { mutableStateOf<ApkEntryMeta?>(null) }
+    var editingEntryName by remember { mutableStateOf<String?>(null) }
+    var editingEntryText by remember { mutableStateOf("") }
+    var editingEntryEncoding by remember { mutableStateOf("UTF-8") }
+    var pendingReplaceEntryName by remember { mutableStateOf<String?>(null) }
+    var renamingEntryName by remember { mutableStateOf<String?>(null) }
+    var renameTargetInput by remember { mutableStateOf("") }
+    var showAddFolderDialog by remember { mutableStateOf(false) }
+    var newFolderNameInput by remember { mutableStateOf("") }
+    var showChangesPreviewDialog by remember { mutableStateOf(false) }
+
+    BackHandler {
+        when {
+            browseByFolders && searchQuery.isBlank() && currentDir.isNotEmpty() -> {
+                val trimmed = currentDir.trimEnd('/')
+                val parent = trimmed.substringBeforeLast('/', "")
+                currentDir = if (parent.isEmpty()) "" else "$parent/"
+            }
+            selectionMode -> {
+                selectionMode = false
+                selectedEntries = emptySet()
+            }
+            else -> onBack()
+        }
+    }
+
+    val editPlan = remember(
+        deletedEntries, renamedEntries, editedTextEntries, replacedBinaryEntries, addedFiles, addedDirectories
+    ) {
+        ApkEditPlan(
+            deletedEntries = deletedEntries,
+            renamedEntries = renamedEntries,
+            replacedTextEntries = editedTextEntries,
+            replacedBinaryEntries = replacedBinaryEntries,
+            addedFiles = addedFiles,
+            addedDirectories = addedDirectories
+        )
+    }
+
+    val resetAllEdits = {
+        deletedEntries = emptySet()
+        renamedEntries = emptyMap()
+        editedTextEntries = emptyMap()
+        replacedBinaryEntries = emptyMap()
+        addedFiles = emptyMap()
+        addedDirectories = emptySet()
+    }
+
+    val addFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { pickedUri: Uri? ->
+        if (pickedUri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                readPickedFileBounded(context, pickedUri, maxBytes = 8 * 1024 * 1024)
+            }.onSuccess { (name, bytes) ->
+                val targetDir = if (browseByFolders && currentDir.isNotEmpty()) currentDir else "assets/"
+                val clean = "$targetDir${name.replace(Regex("[\\\\/]"), "_")}"
+                if (!ApkEditorEngine.isSafeArchiveEntryPath(clean)) {
+                    snackbarHostState.showSnackbar("Unsafe filename blocked.")
+                } else {
+                    addedFiles = addedFiles + (clean to bytes)
+                    snackbarHostState.showSnackbar("Staged $clean for rebuild")
+                }
+            }.onFailure { err ->
+                snackbarHostState.showSnackbar(err.message ?: "Failed to stage file")
+            }
+        }
+    }
+
+    val replaceFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { pickedUri: Uri? ->
+        val targetEntry = pendingReplaceEntryName
+        pendingReplaceEntryName = null
+        if (pickedUri == null || targetEntry == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                readPickedFileBounded(context, pickedUri, maxBytes = 8 * 1024 * 1024)
+            }.onSuccess { (_, bytes) ->
+                replacedBinaryEntries = replacedBinaryEntries + (targetEntry to bytes)
+                editedTextEntries = editedTextEntries - targetEntry
+                deletedEntries = deletedEntries - targetEntry
+                snackbarHostState.showSnackbar("Staged replacement for $targetEntry (${FileFormatUtils.formatBytes(bytes.size.toLong())})")
+            }.onFailure { err ->
+                snackbarHostState.showSnackbar(err.message ?: "Failed to replace entry")
+            }
+        }
+    }
+
+    val saveRebuiltAsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { destUri: Uri? ->
+        val built = lastRebuildResult?.outputFile ?: return@rememberLauncherForActivityResult
+        if (destUri == null || !built.exists()) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(destUri)?.use { out ->
+                        built.inputStream().use { inp -> inp.copyTo(out, bufferSize = 64 * 1024) }
+                    } ?: error("Destination refused output stream.")
+                }
+            }.onSuccess {
+                snackbarHostState.showSnackbar("Saved copy of ${built.name}")
+            }.onFailure { err ->
+                snackbarHostState.showSnackbar(err.message ?: "Failed saving rebuilt APK copy")
+            }
+        }
+    }
 
     LaunchedEffect(item.uri) {
-        ArchiveEngine.inspectArchive(context, item.uri, item.name)
-            .onSuccess { inspectResult = it }
-            .onFailure { error = it.message ?: "Unable to read APK package" }
+        error = null
+        snapshot = null
+        ApkEditorEngine.openForInspection(context, item.uri, item.name)
+            .onSuccess { snapshot = it }
+            .onFailure { err ->
+                Log.w("ApkExplorerEditor", "Failed inspecting APK ${item.name}", err)
+                error = err.message ?: "Unable to read APK package (file may be corrupted or inaccessible)."
+            }
     }
 
-    val filteredEntries = remember(inspectResult?.entries, searchQuery) {
-        val entries = inspectResult?.entries.orEmpty()
-        if (searchQuery.isBlank()) entries
-        else entries.filter { it.name.contains(searchQuery, ignoreCase = true) }
+    DisposableEffect(snapshot) {
+        val current = snapshot
+        onDispose {
+            if (current != null && current.isTemporarySourceCopy) {
+                runCatching { current.stagedSourceFile.delete() }
+            }
+        }
     }
 
-    AmbientBackdrop {
+    val openTextEditorFor: (ApkEntryMeta) -> Unit = { entry ->
+        val src = snapshot?.stagedSourceFile
+        if (src != null && entry.isEditableText) {
+            val existingOverride = editedTextEntries[entry.name]
+            val binaryOverride = replacedBinaryEntries[entry.name]
+            if (existingOverride != null) {
+                editingEntryName = entry.name
+                editingEntryText = existingOverride
+                editingEntryEncoding = "UTF-8"
+            } else if (binaryOverride != null) {
+                runCatching { ApkEditorEngine.decodeTextWithEncoding(binaryOverride) }
+                    .onSuccess { dec ->
+                        editingEntryName = entry.name
+                        editingEntryText = dec.text
+                        editingEntryEncoding = dec.encodingName
+                    }
+                    .onFailure { err ->
+                        scope.launch { snackbarHostState.showSnackbar(err.message ?: "Replaced entry is binary") }
+                    }
+            } else {
+                scope.launch {
+                    ApkEditorEngine.readTextEntryWithEncoding(src, entry.name)
+                        .onSuccess { dec ->
+                            editingEntryName = entry.name
+                            editingEntryText = dec.text
+                            editingEntryEncoding = dec.encodingName
+                        }
+                        .onFailure { err ->
+                            snackbarHostState.showSnackbar(err.message ?: "Entry is not editable as text")
+                        }
+                }
+            }
+        }
+    }
+
+    val extractSingleEntry: (ApkEntryMeta) -> Unit = { entry ->
+        val src = snapshot?.stagedSourceFile
+        if (src != null && !entry.isDirectory) {
+            scope.launch {
+                val baseDir = context.getExternalFilesDir(null) ?: context.filesDir
+                val outDir = File(baseDir, "ExtractedApkEntries")
+                ApkEditorEngine.extractSingleEntryToDir(src, entry.name, outDir)
+                    .onSuccess { outFile ->
+                        snackbarHostState.showSnackbar("Extracted to ${outFile.parentFile?.name}/${outFile.name}")
+                    }
+                    .onFailure { err ->
+                        snackbarHostState.showSnackbar(err.message ?: "Extraction failed")
+                    }
+            }
+        }
+    }
+
+    val extractEntriesSet: (Set<String>?) -> Unit = { selected ->
+        val base = context.getExternalFilesDir(null) ?: context.filesDir
+        val folderName = item.name.substringBeforeLast('.').replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val dest = File(base, "ExtractedApks/$folderName")
+        isExtracting = true
+        scope.launch {
+            ArchiveEngine.extractToLocalDir(context, item.uri, item.name, dest, selected)
+                .onSuccess { res ->
+                    snackbarHostState.showSnackbar("Extracted ${res.extractedCount} file(s) to ExtractedApks/$folderName")
+                    if (selected != null) {
+                        selectionMode = false
+                        selectedEntries = emptySet()
+                    }
+                }
+                .onFailure { err ->
+                    snackbarHostState.showSnackbar(err.message ?: "Extraction failed")
+                }
+            isExtracting = false
+        }
+    }
+
+    val allEntries = snapshot?.entries.orEmpty()
+    val filteredEntries = remember(allEntries, searchQuery) {
+        if (searchQuery.isBlank()) allEntries
+        else allEntries.filter { it.name.contains(searchQuery, ignoreCase = true) }
+    }
+    val showFolderHierarchy = browseByFolders && searchQuery.isBlank()
+    val folderListing = remember(allEntries, currentDir, showFolderHierarchy) {
+        if (showFolderHierarchy) ApkArchiveBrowseUtils.listChildren(allEntries, currentDir)
+        else null
+    }
+    val visibleFiles = if (showFolderHierarchy) folderListing?.files.orEmpty() else filteredEntries
+    val visibleFolders = if (showFolderHierarchy) folderListing?.folders.orEmpty() else emptyList()
+    val selectedExtractable = remember(selectedEntries, allEntries) {
+        ApkArchiveBrowseUtils.filterSelectedExtractable(selectedEntries, allEntries)
+    }
+
+    val bodyContent: @Composable () -> Unit = {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -84,202 +411,659 @@ fun ApkExplorerEditorScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
+                    .then(if (showTopChrome) Modifier.statusBarsPadding().navigationBarsPadding() else Modifier)
             ) {
-                // Top Bar
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = glass.glassSurfaceElevated,
-                    border = BorderStroke(1.dp, glass.glassBorderStrong),
+                if (showTopChrome) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("apk_screen_back")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Android Package Manager",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                        IconButton(
+                            onClick = onShare,
+                            modifier = Modifier.testTag("apk_screen_share")
+                        ) {
+                            Icon(Icons.Outlined.Share, contentDescription = "Share APK")
+                        }
+                        IconButton(onClick = onOpenExternal) {
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open externally")
+                        }
+                    }
+                }
+
+                val listState = rememberLazyListState()
+                LazyColumn(
+                    state = listState,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            IconButton(onClick = onBack, modifier = Modifier.testTag("apk_screen_back")) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${inspectResult?.entries?.size ?: 0} package entries • ${FileFormatUtils.formatBytes(item.sizeBytes)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(onClick = onShare) {
-                                Icon(Icons.Outlined.Share, contentDescription = "Share")
-                            }
-                            IconButton(onClick = onOpenExternal) {
-                                Icon(Icons.Rounded.OpenInNew, contentDescription = "Open externally")
-                            }
-                        }
+                    // Unified APK Identity, Metadata, INSTALL | OPEN | EDIT & Install Status
+                    item(key = "apk_mgmt_header") {
+                        ApkManagementHeader(
+                            fileName = item.name,
+                            fileSizeBytes = item.sizeBytes,
+                            installState = installState,
+                            isEditMode = isEditMode,
+                            hasPendingEdits = editPlan.hasChanges,
+                            pendingEditCount = editPlan.changeCount,
+                            onInstallClick = onInstallClick,
+                            onNativeInstallClick = onNativeInstallClick,
+                            onRequestInstallPermission = onRequestInstallPermission,
+                            onOpenInstalledApp = onOpenInstalledApp,
+                            onToggleEditMode = { setEditMode(!isEditMode) },
+                            onOpenAppInfo = onOpenAppInfo,
+                            onUninstallApp = onUninstallApp,
+                            onRetryInspect = onRetryInspectPackage
+                        )
+                    }
 
-                        // Mode Selector [ Inspect ] [ Edit ]
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    // Mode Switcher, Edit Actions, Search, View Mode & Extraction Controls
+                    item(key = "apk_controls_card") {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = glass.glassSurfaceElevated,
+                            border = BorderStroke(1.dp, glass.glassBorder),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            FilterChip(
-                                selected = !isEditMode,
-                                onClick = { isEditMode = false },
-                                label = { Text("Inspect Mode") },
-                                modifier = Modifier.weight(1f).testTag("mode_inspect_chip")
-                            )
-                            FilterChip(
-                                selected = isEditMode,
-                                onClick = { isEditMode = true },
-                                label = { Text("Edit Mode") },
-                                modifier = Modifier.weight(1f).testTag("mode_edit_chip")
-                            )
-                        }
-
-                        if (isEditMode) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = AccentWarning.copy(alpha = 0.12f),
-                                border = BorderStroke(0.5.dp, AccentWarning.copy(alpha = 0.4f)),
-                                modifier = Modifier.fillMaxWidth()
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AccentWarning, modifier = Modifier.size(18.dp))
+                                    FilterChip(
+                                        selected = !isEditMode,
+                                        onClick = { setEditMode(false) },
+                                        leadingIcon = {
+                                            Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        label = { Text("Inspect Mode", maxLines = 1) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("mode_inspect_chip")
+                                    )
+                                    FilterChip(
+                                        selected = isEditMode,
+                                        onClick = { setEditMode(true) },
+                                        leadingIcon = {
+                                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        label = {
+                                            Text(
+                                                if (editPlan.hasChanges) "Edit Mode (${editPlan.changeCount})" else "Edit Mode",
+                                                maxLines = 1
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = AccentWarning.copy(alpha = 0.22f),
+                                            selectedLabelColor = AccentWarning,
+                                            selectedLeadingIconColor = AccentWarning
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("mode_edit_chip")
+                                    )
+                                }
+
+                                if (isEditMode) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = AccentWarning.copy(alpha = 0.12f),
+                                        border = BorderStroke(0.5.dp, AccentWarning.copy(alpha = 0.4f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AccentWarning, modifier = Modifier.size(18.dp))
+                                            Text(
+                                                text = "Modifying an APK invalidates its original signature. Edits rebuild into a NEW copy — original APK stays untouched. Binary AXML/res XML & DEX are inspect-only.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = AccentWarning
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { addFileLauncher.launch(arrayOf("*/*")) },
+                                            modifier = Modifier.weight(1f).testTag("apk_add_file_button")
+                                        ) {
+                                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Add File", maxLines = 1)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                newFolderNameInput = currentDir
+                                                showAddFolderDialog = true
+                                            },
+                                            modifier = Modifier.weight(1f).testTag("apk_add_folder_button")
+                                        ) {
+                                            Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Add Folder", maxLines = 1)
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (selectedExtractable.isNotEmpty()) {
+                                                    extractEntriesSet(selectedExtractable)
+                                                } else if (onExtractAll != null) {
+                                                    onExtractAll()
+                                                } else {
+                                                    extractEntriesSet(null)
+                                                }
+                                            },
+                                            enabled = !isExtracting && snapshot != null,
+                                            modifier = Modifier.weight(1f).testTag("apk_extract_all_button")
+                                        ) {
+                                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                when {
+                                                    isExtracting -> "Extracting…"
+                                                    selectedExtractable.isNotEmpty() -> "Extract (${selectedExtractable.size})"
+                                                    else -> "Extract All"
+                                                },
+                                                maxLines = 1
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                selectionMode = !selectionMode
+                                                if (!selectionMode) selectedEntries = emptySet()
+                                            },
+                                            enabled = snapshot != null,
+                                            modifier = Modifier.testTag("apk_select_mode_button")
+                                        ) {
+                                            Icon(Icons.Outlined.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(if (selectionMode) "Done" else "Select", maxLines = 1)
+                                        }
+                                    }
+                                }
+
+                                if (selectionMode && !isEditMode) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${selectedExtractable.size} selected",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                val pageFiles = visibleFiles.filter { !it.isDirectory }.map { it.name }.toSet()
+                                                selectedEntries = selectedEntries + pageFiles
+                                            }
+                                        ) { Text("Select Shown") }
+                                        TextButton(
+                                            onClick = { selectedEntries = emptySet() },
+                                            enabled = selectedEntries.isNotEmpty()
+                                        ) { Text("Clear") }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    placeholder = { Text("Search APK files & manifest…") },
+                                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                // View mode toggle: Folders vs All Files
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    FilterChip(
+                                        selected = browseByFolders,
+                                        onClick = { browseByFolders = true },
+                                        leadingIcon = { Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                        label = { Text("Folders", maxLines = 1) },
+                                        modifier = Modifier.testTag("apk_view_folders_chip")
+                                    )
+                                    FilterChip(
+                                        selected = !browseByFolders,
+                                        onClick = { browseByFolders = false },
+                                        leadingIcon = { Icon(Icons.Outlined.List, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                        label = { Text("All Files", maxLines = 1) },
+                                        modifier = Modifier.testTag("apk_view_all_chip")
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    snapshot?.summary?.let { sum ->
+                                        Text(
+                                            text = "${sum.totalEntries} items",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Breadcrumb navigation when browsing by folders
+                    if (showFolderHierarchy) {
+                        item(key = "apk_breadcrumbs") {
+                            val crumbs = remember(currentDir) { ApkArchiveBrowseUtils.breadcrumbs(currentDir) }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                crumbs.forEachIndexed { idx, (label, path) ->
+                                    val isCurrent = idx == crumbs.lastIndex
+                                    TextButton(
+                                        onClick = { currentDir = path },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.testTag("apk_breadcrumb_$label")
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (!isCurrent) {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Package Metadata Summary Strip
+                    snapshot?.summary?.let { sum ->
+                        item(key = "apk_summary_strip") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "DEX: ${sum.dexCount} • Res: ${sum.resourceCount} • Libs: ${sum.nativeLibCount} • Assets: ${sum.assetCount}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (sum.hasV1SignatureFiles) {
                                     Text(
-                                        text = "Edit Mode: Modifying package files invalidates the original signature. Rebuilt APKs require re-signing.",
+                                        text = "META-INF signed",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = AccentWarning
+                                        color = AccentSuccess
                                     )
                                 }
                             }
                         }
+                    }
 
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("Search APK files & manifest...") },
-                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-
-                when {
-                    error != null -> {
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                    inspectResult == null -> {
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                    }
-                    else -> {
-                        val listState = rememberLazyListState()
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    // Rebuilt APK Result Banner with Save Copy, Share, Open Rebuilt APK
+                    lastRebuildResult?.let { result ->
+                        item(key = "apk_rebuild_result") {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = (if (result.integrityVerified) AccentSuccess else AccentWarning).copy(alpha = 0.12f),
+                                border = BorderStroke(
+                                    0.8.dp,
+                                    (if (result.integrityVerified) AccentSuccess else AccentWarning).copy(alpha = 0.35f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("apk_rebuild_result_card")
                             ) {
-                                items(filteredEntries, key = { "${it.name}:${it.sizeBytes}" }) { entry ->
-                                    GlassCard(
-                                        cornerRadius = 14.dp,
-                                        contentPadding = PaddingValues(12.dp),
-                                        onClick = {
-                                            if (!entry.isDirectory) {
-                                                onPreviewEntry(item, entry.name)
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (result.integrityVerified) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                                            contentDescription = null,
+                                            tint = if (result.integrityVerified) AccentSuccess else AccentWarning,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = if (result.isSigned) {
+                                                "Rebuilt & Signed (${result.signatureScheme ?: "v1"})"
+                                            } else {
+                                                "Rebuilt APK Created (Unsigned)"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (result.integrityVerified) AccentSuccess else AccentWarning
+                                        )
+                                    }
+                                    Text(
+                                        text = "${result.outputFile.name} • ${FileFormatUtils.formatBytes(result.outputSizeBytes)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = result.statusNote,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                                    ) {
+                                        TextButton(
+                                            onClick = { saveRebuiltAsLauncher.launch(result.outputFile.name) },
+                                            modifier = Modifier.testTag("apk_save_rebuilt_copy")
+                                        ) {
+                                            Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Save Copy")
+                                        }
+                                        if (onShareRebuiltFile != null) {
+                                            TextButton(onClick = { onShareRebuiltFile(result.outputFile) }) {
+                                                Text("Share")
                                             }
                                         }
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (entry.isDirectory) Icons.Outlined.Folder else Icons.Outlined.InsertDriveFile,
-                                                contentDescription = null,
-                                                tint = if (entry.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = entry.name,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (!entry.isDirectory) {
-                                                    Text(
-                                                        text = "${FileFormatUtils.formatBytes(entry.sizeBytes)} • Tap to inspect/edit",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                            }
-                                            if (isEditMode && !entry.isDirectory) {
-                                                IconButton(
-                                                    onClick = {
-                                                        scope.launch {
-                                                            snackbarHostState.showSnackbar("Editing ${entry.name} in package...")
-                                                        }
-                                                    }
-                                                ) {
-                                                    Icon(Icons.Outlined.Edit, contentDescription = "Edit file", tint = MaterialTheme.colorScheme.primary)
-                                                }
+                                        if (onOpenRebuiltFile != null) {
+                                            TextButton(onClick = { onOpenRebuiltFile(result.outputFile) }) {
+                                                Text("Open Rebuilt")
                                             }
                                         }
                                     }
                                 }
                             }
                         }
+                    }
 
-                        if (isEditMode) {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp, 20.dp, 0.dp, 0.dp),
-                                color = glass.glassSurfaceElevated,
-                                border = BorderStroke(1.dp, glass.glassBorderStrong),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    when {
+                        error != null -> {
+                            item(key = "apk_error") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(20.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Button(
-                                        onClick = {
-                                            isRebuilding = true
-                                            scope.launch(Dispatchers.IO) {
-                                                kotlinx.coroutines.delay(1500L)
-                                                withContext(Dispatchers.Main) {
-                                                    isRebuilding = false
-                                                    snackbarHostState.showSnackbar("APK successfully rebuilt, signed & verified!")
-                                                }
-                                            }
-                                        },
-                                        enabled = !isRebuilding,
-                                        modifier = Modifier.weight(1f)
+                                    Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                        snapshot == null -> {
+                            item(key = "apk_loading") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(32.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                        }
+                        else -> {
+                            itemsIndexed(
+                                items = addedFiles.entries.toList(),
+                                key = { idx, e -> "addf_${idx}_${e.key}" }
+                            ) { _, (path, bytes) ->
+                                GlassCard(cornerRadius = 14.dp, contentPadding = PaddingValues(12.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(if (isRebuilding) "Rebuilding APK..." else "Rebuild & Sign APK")
+                                        Icon(Icons.Outlined.NoteAdd, contentDescription = null, tint = AccentSuccess)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(path, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("Added • ${FileFormatUtils.formatBytes(bytes.size.toLong())}", style = MaterialTheme.typography.labelSmall, color = AccentSuccess)
+                                        }
+                                        IconButton(onClick = { addedFiles = addedFiles - path }) {
+                                            Icon(Icons.Outlined.Delete, contentDescription = "Remove staged file")
+                                        }
                                     }
+                                }
+                            }
+
+                            itemsIndexed(
+                                items = addedDirectories.toList(),
+                                key = { idx, d -> "addd_${idx}_$d" }
+                            ) { _, dirPath ->
+                                GlassCard(cornerRadius = 14.dp, contentPadding = PaddingValues(12.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, tint = AccentSuccess)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(dirPath, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("Added folder", style = MaterialTheme.typography.labelSmall, color = AccentSuccess)
+                                        }
+                                        IconButton(onClick = { addedDirectories = addedDirectories - dirPath }) {
+                                            Icon(Icons.Outlined.Delete, contentDescription = "Remove staged folder")
+                                        }
+                                    }
+                                }
+                            }
+
+                            itemsIndexed(
+                                items = visibleFolders,
+                                key = { _, folder -> "folder_${folder.fullPrefix}" }
+                            ) { _, folder ->
+                                ApkFolderRow(
+                                    folder = folder,
+                                    onOpen = { currentDir = folder.fullPrefix }
+                                )
+                            }
+
+                            itemsIndexed(
+                                items = visibleFiles,
+                                key = { idx, e -> "apk_${idx}_${e.name}_${e.sizeBytes}" }
+                            ) { _, entry ->
+                                val isDeleted = entry.name in deletedEntries
+                                val renamedTo = renamedEntries[entry.name]
+                                val isEdited = entry.name in editedTextEntries
+                                val isReplaced = entry.name in replacedBinaryEntries
+                                val isSelected = entry.name in selectedEntries
+                                ApkEntryRow(
+                                    entry = entry,
+                                    displayName = if (showFolderHierarchy) entry.name.substringAfterLast('/') else entry.name,
+                                    isEditMode = isEditMode,
+                                    showCheckbox = selectionMode && !isEditMode && !entry.isDirectory,
+                                    isSelected = isSelected,
+                                    isDeleted = isDeleted,
+                                    renamedTo = renamedTo,
+                                    isEdited = isEdited,
+                                    isReplaced = isReplaced,
+                                    onToggleSelect = {
+                                        selectedEntries = if (isSelected) selectedEntries - entry.name else selectedEntries + entry.name
+                                    },
+                                    onInspect = {
+                                        if (selectionMode && !isEditMode && !entry.isDirectory) {
+                                            selectedEntries = if (isSelected) selectedEntries - entry.name else selectedEntries + entry.name
+                                        } else if (!entry.isDirectory && !isDeleted) {
+                                            previewingEntry = entry
+                                        }
+                                    },
+                                    onEditText = { openTextEditorFor(entry) },
+                                    onOpenMenu = { actionMenuEntry = entry },
+                                    onToggleDelete = {
+                                        deletedEntries = if (isDeleted) deletedEntries - entry.name else deletedEntries + entry.name
+                                    }
+                                )
+                            }
+
+                            if (visibleFolders.isEmpty() && visibleFiles.isEmpty()) {
+                                item(key = "apk_empty_folder") {
+                                    Text(
+                                        text = if (searchQuery.isNotBlank()) "No entries match \"$searchQuery\"." else "Folder is empty.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (isEditMode && snapshot != null) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp, 20.dp, 0.dp, 0.dp),
+                        color = glass.glassSurfaceElevated,
+                        border = BorderStroke(1.dp, glass.glassBorderStrong),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Re-sign with local APK v1 (JAR) key",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "RSA-2048 / SHA-256 self-signed META-INF",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = signWithV1Key,
+                                    onCheckedChange = { signWithV1Key = it }
+                                )
+                            }
+
+                            if (isRebuilding) {
+                                LinearProgressIndicator(
+                                    progress = { rebuildProgress.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(
+                                    text = "Rebuilding: $rebuildStage",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (editPlan.hasChanges && !isRebuilding) {
+                                    OutlinedButton(
+                                        onClick = { showChangesPreviewDialog = true },
+                                        modifier = Modifier.testTag("apk_preview_changes_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Preview, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Changes (${editPlan.changeCount})", maxLines = 1)
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        val src = snapshot?.stagedSourceFile ?: return@Button
+                                        isRebuilding = true
+                                        rebuildProgress = 0f
+                                        rebuildStage = "Validating modifications..."
+                                        scope.launch {
+                                            val outDir = ApkEditorEngine.getDefaultRebuildOutputDir(context)
+                                            val res = ApkEditorEngine.rebuildToNewFile(
+                                                sourceFile = src,
+                                                outputDir = outDir,
+                                                originalFileName = item.name,
+                                                plan = editPlan,
+                                                signOutput = signWithV1Key,
+                                                onProgress = { p, label ->
+                                                    rebuildProgress = p
+                                                    rebuildStage = label
+                                                }
+                                            )
+                                            isRebuilding = false
+                                            res.onSuccess { built ->
+                                                lastRebuildResult = built
+                                                snackbarHostState.showSnackbar(
+                                                    if (built.isSigned) "Saved signed APK: ${built.outputFile.name}"
+                                                    else "Saved rebuilt APK (unsigned): ${built.outputFile.name}"
+                                                )
+                                            }.onFailure { err ->
+                                                Log.e("ApkExplorerEditor", "APK rebuild failed", err)
+                                                snackbarHostState.showSnackbar(err.message ?: "APK rebuild failed")
+                                            }
+                                        }
+                                    },
+                                    enabled = !isRebuilding,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("apk_rebuild_button")
+                                ) {
+                                    Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (isRebuilding) "Rebuilding..." else if (signWithV1Key) "Rebuild & Sign" else "Save New APK",
+                                        maxLines = 1
+                                    )
+                                }
+                                if (editPlan.hasChanges && !isRebuilding) {
+                                    TextButton(onClick = resetAllEdits) { Text("Undo All") }
                                 }
                             }
                         }
@@ -294,6 +1078,472 @@ fun ApkExplorerEditorScreen(
                     .navigationBarsPadding()
                     .padding(bottom = 16.dp)
             )
+        }
+    }
+
+    if (showTopChrome) {
+        AmbientBackdrop { bodyContent() }
+    } else {
+        bodyContent()
+    }
+
+    // Format-aware Internal Entry Preview Dialog (AXML, DEX, ARSC, ELF, Images, SVG, JSON/Code, Hex)
+    previewingEntry?.let { entry ->
+        snapshot?.stagedSourceFile?.let { src ->
+            ApkEntryPreviewDialog(
+                sourceFile = src,
+                entry = entry,
+                textOverride = editedTextEntries[entry.name],
+                binaryOverride = replacedBinaryEntries[entry.name],
+                onDismiss = { previewingEntry = null },
+                onEditText = if (entry.isEditableText) {
+                    {
+                        setEditMode(true)
+                        openTextEditorFor(entry)
+                    }
+                } else null,
+                onPlayMediaExternally = { onPreviewEntry(item, entry.name) }
+            )
+        }
+    }
+
+    // Contextual Actions Bottom Sheet
+    actionMenuEntry?.let { entry ->
+        val isDeleted = entry.name in deletedEntries
+        ModalBottomSheet(
+            onDismissRequest = { actionMenuEntry = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp)
+            ) {
+                Text(
+                    text = entry.name.substringAfterLast('/'),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                )
+                Text(
+                    text = "${entry.name} • ${FileFormatUtils.formatBytes(entry.sizeBytes)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                if (!entry.isDirectory && !isDeleted) {
+                    ListItem(
+                        headlineContent = { Text("Preview") },
+                        leadingContent = { Icon(Icons.Outlined.Visibility, contentDescription = null) },
+                        modifier = Modifier.clickable {
+                            actionMenuEntry = null
+                            previewingEntry = entry
+                        }
+                    )
+                    if (entry.isEditableText) {
+                        ListItem(
+                            headlineContent = { Text("Edit") },
+                            supportingContent = { Text("Syntax highlighting, line numbers, search, undo/redo") },
+                            leadingContent = { Icon(Icons.Outlined.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                            modifier = Modifier.clickable {
+                                actionMenuEntry = null
+                                setEditMode(true)
+                                openTextEditorFor(entry)
+                            }
+                        )
+                    }
+                    ListItem(
+                        headlineContent = { Text("Replace with File") },
+                        supportingContent = { Text("Stage a compatible replacement (max 8 MB)") },
+                        leadingContent = { Icon(Icons.Outlined.SwapHoriz, contentDescription = null) },
+                        modifier = Modifier.clickable {
+                            actionMenuEntry = null
+                            setEditMode(true)
+                            pendingReplaceEntryName = entry.name
+                            replaceFileLauncher.launch(arrayOf("*/*"))
+                        }
+                    )
+                    ListItem(
+                        headlineContent = { Text("Extract") },
+                        supportingContent = { Text("Save to ExtractedApkEntries") },
+                        leadingContent = { Icon(Icons.Outlined.Download, contentDescription = null) },
+                        modifier = Modifier.clickable {
+                            actionMenuEntry = null
+                            extractSingleEntry(entry)
+                        }
+                    )
+                    ListItem(
+                        headlineContent = { Text("Rename") },
+                        leadingContent = { Icon(Icons.Outlined.DriveFileRenameOutline, contentDescription = null) },
+                        modifier = Modifier.clickable {
+                            actionMenuEntry = null
+                            setEditMode(true)
+                            renamingEntryName = entry.name
+                            renameTargetInput = renamedEntries[entry.name] ?: entry.name
+                        }
+                    )
+                }
+                if (!entry.isDirectory) {
+                    ListItem(
+                        headlineContent = { Text(if (isDeleted) "Undo Delete" else "Delete") },
+                        leadingContent = {
+                            Icon(
+                                if (isDeleted) Icons.Outlined.RestoreFromTrash else Icons.Outlined.Delete,
+                                contentDescription = null,
+                                tint = if (isDeleted) AccentSuccess else MaterialTheme.colorScheme.error
+                            )
+                        },
+                        modifier = Modifier.clickable {
+                            actionMenuEntry = null
+                            setEditMode(true)
+                            deletedEntries = if (isDeleted) deletedEntries - entry.name else deletedEntries + entry.name
+                        }
+                    )
+                }
+                ListItem(
+                    headlineContent = { Text("File Information") },
+                    leadingContent = { Icon(Icons.Outlined.Info, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        actionMenuEntry = null
+                        infoEntry = entry
+                    }
+                )
+            }
+        }
+    }
+
+    // Syntax-highlighted Code / Text Editor
+    editingEntryName?.let { entryName ->
+        CodeTextEditorDialog(
+            title = entryName,
+            initialText = editingEntryText,
+            encodingLabel = editingEntryEncoding,
+            saveLabel = "Stage Edit",
+            onDismiss = { editingEntryName = null },
+            onSave = { updated ->
+                editedTextEntries = editedTextEntries + (entryName to updated)
+                replacedBinaryEntries = replacedBinaryEntries - entryName
+                editingEntryName = null
+                scope.launch { snackbarHostState.showSnackbar("Staged edit for $entryName") }
+            }
+        )
+    }
+
+    // Preview Changes Dialog
+    if (showChangesPreviewDialog) {
+        AlertDialog(
+            onDismissRequest = { showChangesPreviewDialog = false },
+            title = { Text("Staged Changes (${editPlan.changeCount})") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (editedTextEntries.isNotEmpty()) {
+                        Text("Modified Text (${editedTextEntries.size})", style = MaterialTheme.typography.labelLarge, color = AccentWarning)
+                        editedTextEntries.keys.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                    }
+                    if (replacedBinaryEntries.isNotEmpty()) {
+                        Text("Replaced Files (${replacedBinaryEntries.size})", style = MaterialTheme.typography.labelLarge, color = AccentWarning)
+                        replacedBinaryEntries.forEach { (k, v) -> Text("• $k (${FileFormatUtils.formatBytes(v.size.toLong())})", style = MaterialTheme.typography.bodySmall) }
+                    }
+                    if (addedFiles.isNotEmpty()) {
+                        Text("Added Files (${addedFiles.size})", style = MaterialTheme.typography.labelLarge, color = AccentSuccess)
+                        addedFiles.forEach { (k, v) -> Text("• $k (${FileFormatUtils.formatBytes(v.size.toLong())})", style = MaterialTheme.typography.bodySmall) }
+                    }
+                    if (addedDirectories.isNotEmpty()) {
+                        Text("Added Folders (${addedDirectories.size})", style = MaterialTheme.typography.labelLarge, color = AccentSuccess)
+                        addedDirectories.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                    }
+                    if (renamedEntries.isNotEmpty()) {
+                        Text("Renamed (${renamedEntries.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        renamedEntries.forEach { (old, new) -> Text("• $old → $new", style = MaterialTheme.typography.bodySmall) }
+                    }
+                    if (deletedEntries.isNotEmpty()) {
+                        Text("Deleted (${deletedEntries.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
+                        deletedEntries.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { showChangesPreviewDialog = false }) { Text("Close") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    resetAllEdits()
+                    showChangesPreviewDialog = false
+                }) { Text("Undo All") }
+            }
+        )
+    }
+
+    // Entry File Information Dialog
+    infoEntry?.let { entry ->
+        val ratio = if (entry.sizeBytes > 0L) {
+            "${((entry.compressedBytes * 100L) / entry.sizeBytes).coerceIn(0L, 100L)}%"
+        } else "—"
+        val methodLabel = if (entry.method == ZipEntry.STORED) "STORED (uncompressed)" else "DEFLATED"
+        AlertDialog(
+            onDismissRequest = { infoEntry = null },
+            title = { Text("Entry Information") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Path: ${entry.name}", style = MaterialTheme.typography.bodySmall)
+                    Text("Uncompressed: ${FileFormatUtils.formatBytes(entry.sizeBytes)}", style = MaterialTheme.typography.bodySmall)
+                    Text("Compressed: ${FileFormatUtils.formatBytes(entry.compressedBytes)} ($ratio)", style = MaterialTheme.typography.bodySmall)
+                    Text("Method: $methodLabel", style = MaterialTheme.typography.bodySmall)
+                    Text("Editable Text: ${if (entry.isEditableText) "Yes" else "No (binary or >256 KB)"}", style = MaterialTheme.typography.bodySmall)
+                    Text("Signature File: ${if (entry.isSignatureFile) "Yes (META-INF)" else "No"}", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                Button(onClick = { infoEntry = null }) { Text("Done") }
+            }
+        )
+    }
+
+    // Rename Entry Dialog
+    renamingEntryName?.let { origName ->
+        AlertDialog(
+            onDismissRequest = { renamingEntryName = null },
+            title = { Text("Rename Entry") },
+            text = {
+                OutlinedTextField(
+                    value = renameTargetInput,
+                    onValueChange = { renameTargetInput = it },
+                    singleLine = true,
+                    label = { Text("New archive path") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val clean = renameTargetInput.replace('\\', '/').trimStart('/')
+                    if (ApkEditorEngine.isSafeArchiveEntryPath(clean)) {
+                        renamedEntries = renamedEntries + (origName to clean)
+                        renamingEntryName = null
+                    } else {
+                        scope.launch { snackbarHostState.showSnackbar("Invalid or unsafe archive path.") }
+                    }
+                }) { Text("Rename") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingEntryName = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Add Folder Dialog
+    if (showAddFolderDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddFolderDialog = false },
+            title = { Text("Add Folder") },
+            text = {
+                OutlinedTextField(
+                    value = newFolderNameInput,
+                    onValueChange = { newFolderNameInput = it },
+                    singleLine = true,
+                    label = { Text("e.g. assets/custom") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val clean = newFolderNameInput.replace('\\', '/').trim('/').trim()
+                    if (ApkEditorEngine.isSafeArchiveEntryPath(clean)) {
+                        addedDirectories = addedDirectories + "$clean/"
+                        showAddFolderDialog = false
+                        scope.launch { snackbarHostState.showSnackbar("Staged folder $clean/") }
+                    } else {
+                        scope.launch { snackbarHostState.showSnackbar("Invalid or unsafe folder path.") }
+                    }
+                }) { Text("Add") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddFolderDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+private suspend fun readPickedFileBounded(
+    context: android.content.Context,
+    uri: Uri,
+    maxBytes: Int
+): Pair<String, ByteArray> = withContext(Dispatchers.IO) {
+    val name = context.contentResolver.query(
+        uri,
+        arrayOf(OpenableColumns.DISPLAY_NAME),
+        null,
+        null,
+        null
+    )?.use { c ->
+        if (c.moveToFirst()) c.getString(0) else null
+    } ?: "staged_${System.currentTimeMillis()}"
+
+    val bytes = context.contentResolver.openInputStream(uri)?.use { inp ->
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (total < maxBytes) {
+            val r = inp.read(buf, 0, minOf(buf.size, maxBytes - total))
+            if (r <= 0) break
+            out.write(buf, 0, r)
+            total += r
+        }
+        if (inp.read() >= 0) error("Selected file exceeds ${maxBytes / (1024 * 1024)} MB staging limit.")
+        out.toByteArray()
+    } ?: error("Unable to read selected file.")
+
+    name to bytes
+}
+
+@Composable
+private fun ApkFolderRow(
+    folder: ApkVirtualFolder,
+    onOpen: () -> Unit
+) {
+    GlassCard(
+        cornerRadius = 14.dp,
+        contentPadding = PaddingValues(12.dp),
+        onClick = onOpen,
+        modifier = Modifier.testTag("apk_folder_${folder.name}")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Folder,
+                contentDescription = "Folder",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = folder.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${folder.childFileCount} file(s) • ${FileFormatUtils.formatBytes(folder.totalSizeBytes)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = "Open folder",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ApkEntryRow(
+    entry: ApkEntryMeta,
+    displayName: String,
+    isEditMode: Boolean,
+    showCheckbox: Boolean,
+    isSelected: Boolean,
+    isDeleted: Boolean,
+    renamedTo: String?,
+    isEdited: Boolean,
+    isReplaced: Boolean,
+    onToggleSelect: () -> Unit,
+    onInspect: () -> Unit,
+    onEditText: () -> Unit,
+    onOpenMenu: () -> Unit,
+    onToggleDelete: () -> Unit
+) {
+    val ext = remember(entry.name) { entry.name.substringAfterLast('.', "").lowercase(Locale.ROOT) }
+    GlassCard(
+        cornerRadius = 14.dp,
+        contentPadding = PaddingValues(12.dp),
+        onClick = onInspect
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (showCheckbox) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onToggleSelect() },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                )
+            }
+            Icon(
+                imageVector = if (entry.isDirectory) Icons.Outlined.Folder else Icons.Outlined.InsertDriveFile,
+                contentDescription = null,
+                tint = when {
+                    isDeleted -> MaterialTheme.colorScheme.error
+                    isEdited || isReplaced || renamedTo != null -> AccentWarning
+                    entry.isDirectory -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(22.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = renamedTo ?: displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isDeleted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!entry.isDirectory) {
+                    val badge = when {
+                        isDeleted -> " • Marked for delete"
+                        isReplaced -> " • Replaced"
+                        isEdited -> " • Modified"
+                        renamedTo != null -> " • Renamed"
+                        entry.isSignatureFile -> " • Signature file"
+                        entry.name.equals("AndroidManifest.xml", ignoreCase = true) -> " • Binary AXML"
+                        ext == "dex" -> " • DEX Bytecode"
+                        entry.name.equals("resources.arsc", ignoreCase = true) -> " • Resource Table"
+                        ext == "so" -> " • Native ELF"
+                        entry.isEditableText -> " • Editable"
+                        else -> ""
+                    }
+                    Text(
+                        text = "${FileFormatUtils.formatBytes(entry.sizeBytes)}$badge",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (isEditMode && !entry.isDirectory) {
+                if (entry.isEditableText && !isDeleted) {
+                    IconButton(onClick = onEditText) {
+                        Icon(
+                            Icons.Outlined.Edit,
+                            contentDescription = "Edit text entry",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                IconButton(onClick = onToggleDelete) {
+                    Icon(
+                        imageVector = if (isDeleted) Icons.Outlined.RestoreFromTrash else Icons.Outlined.Delete,
+                        contentDescription = if (isDeleted) "Undo delete" else "Delete entry",
+                        tint = if (isDeleted) AccentSuccess else MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+            if (!entry.isDirectory) {
+                IconButton(onClick = onOpenMenu) {
+                    Icon(Icons.Outlined.MoreVert, contentDescription = "More actions")
+                }
+            }
         }
     }
 }

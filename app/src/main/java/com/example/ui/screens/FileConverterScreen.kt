@@ -328,31 +328,40 @@ fun FileConverterScreen(
                                                     val targetTreeUri = destinationUri
                                                     val savedLocationStr: String
 
+                                                    val format = when (selectedType) {
+                                                        ConversionType.IMAGE_JPEG -> Bitmap.CompressFormat.JPEG
+                                                        ConversionType.IMAGE_PNG -> Bitmap.CompressFormat.PNG
+                                                        else -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                                            Bitmap.CompressFormat.WEBP_LOSSY
+                                                        } else {
+                                                            @Suppress("DEPRECATION")
+                                                            Bitmap.CompressFormat.WEBP
+                                                        }
+                                                    }
+                                                    val isImageConversion = selectedType == ConversionType.IMAGE_JPEG ||
+                                                        selectedType == ConversionType.IMAGE_PNG ||
+                                                        selectedType == ConversionType.IMAGE_WEBP
+
                                                     if (targetTreeUri != null) {
                                                         val parentDoc = DocumentFile.fromTreeUri(context, targetTreeUri)
                                                             ?: throw IllegalStateException("Cannot access selected destination folder.")
                                                         val createdDoc = parentDoc.createFile(mimeType, "$outName.$ext")
                                                             ?: throw IllegalStateException("Failed to create file in destination folder.")
-                                                        context.contentResolver.openOutputStream(createdDoc.uri)?.use { fos ->
-                                                            when (selectedType) {
-                                                                ConversionType.IMAGE_JPEG, ConversionType.IMAGE_PNG, ConversionType.IMAGE_WEBP -> {
-                                                                    val bmp = BitmapFactory.decodeStream(inputStream)
-                                                                        ?: throw IllegalStateException("Failed to decode image bitmap.")
-                                                                    val format = when (selectedType) {
-                                                                        ConversionType.IMAGE_JPEG -> Bitmap.CompressFormat.JPEG
-                                                                        ConversionType.IMAGE_PNG -> Bitmap.CompressFormat.PNG
-                                                                        else -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                                                                            Bitmap.CompressFormat.WEBP_LOSSY
-                                                                        } else {
-                                                                            @Suppress("DEPRECATION")
-                                                                            Bitmap.CompressFormat.WEBP
-                                                                        }
+                                                        val outStream = context.contentResolver.openOutputStream(createdDoc.uri)
+                                                            ?: throw IllegalStateException("Destination stream could not be opened.")
+                                                        outStream.use { fos ->
+                                                            if (isImageConversion) {
+                                                                val bmp = decodeBitmapBounded(context, uri, maxDimPx = 4096)
+                                                                    ?: throw IllegalStateException("Failed to decode image bitmap.")
+                                                                try {
+                                                                    if (!bmp.compress(format, qualityPercent.toInt(), fos)) {
+                                                                        throw IllegalStateException("Failed to encode converted image.")
                                                                     }
-                                                                    bmp.compress(format, qualityPercent.toInt(), fos)
+                                                                } finally {
+                                                                    bmp.recycle()
                                                                 }
-                                                                else -> {
-                                                                    inputStream.copyTo(fos)
-                                                                }
+                                                            } else {
+                                                                inputStream.copyTo(fos)
                                                             }
                                                         }
                                                         savedLocationStr = createdDoc.uri.toString()
@@ -361,25 +370,18 @@ fun FileConverterScreen(
                                                         if (!outDir.exists()) outDir.mkdirs()
                                                         val destFile = File(outDir, "$outName.$ext")
                                                         FileOutputStream(destFile).use { fos ->
-                                                            when (selectedType) {
-                                                                ConversionType.IMAGE_JPEG, ConversionType.IMAGE_PNG, ConversionType.IMAGE_WEBP -> {
-                                                                    val bmp = BitmapFactory.decodeStream(inputStream)
-                                                                        ?: throw IllegalStateException("Failed to decode image bitmap.")
-                                                                    val format = when (selectedType) {
-                                                                        ConversionType.IMAGE_JPEG -> Bitmap.CompressFormat.JPEG
-                                                                        ConversionType.IMAGE_PNG -> Bitmap.CompressFormat.PNG
-                                                                        else -> if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                                                                            Bitmap.CompressFormat.WEBP_LOSSY
-                                                                        } else {
-                                                                            @Suppress("DEPRECATION")
-                                                                            Bitmap.CompressFormat.WEBP
-                                                                        }
+                                                            if (isImageConversion) {
+                                                                val bmp = decodeBitmapBounded(context, uri, maxDimPx = 4096)
+                                                                    ?: throw IllegalStateException("Failed to decode image bitmap.")
+                                                                try {
+                                                                    if (!bmp.compress(format, qualityPercent.toInt(), fos)) {
+                                                                        throw IllegalStateException("Failed to encode converted image.")
                                                                     }
-                                                                    bmp.compress(format, qualityPercent.toInt(), fos)
+                                                                } finally {
+                                                                    bmp.recycle()
                                                                 }
-                                                                else -> {
-                                                                    inputStream.copyTo(fos)
-                                                                }
+                                                            } else {
+                                                                inputStream.copyTo(fos)
                                                             }
                                                         }
                                                         savedLocationStr = destFile.absolutePath
@@ -467,5 +469,36 @@ fun FileConverterScreen(
                     .padding(bottom = 16.dp)
             )
         }
+    }
+}
+
+private fun decodeBitmapBounded(
+    context: android.content.Context,
+    uri: android.net.Uri,
+    maxDimPx: Int
+): android.graphics.Bitmap? {
+    return try {
+        val bounds = android.graphics.BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        context.contentResolver.openInputStream(uri)?.use { s ->
+            android.graphics.BitmapFactory.decodeStream(s, null, bounds)
+        }
+        var sample = 1
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+        if (maxSide > maxDimPx) {
+            while (maxSide / (sample * 2) >= maxDimPx) {
+                sample *= 2
+            }
+        }
+        val opts = android.graphics.BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+        }
+        context.contentResolver.openInputStream(uri)?.use { s ->
+            android.graphics.BitmapFactory.decodeStream(s, null, opts)
+        }
+    } catch (_: OutOfMemoryError) {
+        null
     }
 }

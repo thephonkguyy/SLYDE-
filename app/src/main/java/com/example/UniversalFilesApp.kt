@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.os.Build
+import android.util.Log
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.GifDecoder
@@ -50,10 +51,14 @@ class UniversalFilesApp : Application(), ImageLoaderFactory {
         appIoScope.launch {
             runCatching {
                 cacheDir.resolve("sylde_vault_tmp").takeIf { it.exists() }?.deleteRecursively()
+            }.onFailure { err ->
+                Log.w("UniversalFilesApp", "Startup vault temp cleanup failed", err)
             }
             runCatching {
                 notificationManager.createChannels()
                 com.example.notifications.NotificationScheduler.syncSchedule(this@UniversalFilesApp, enabled = true)
+            }.onFailure { err ->
+                Log.w("UniversalFilesApp", "Startup notification setup failed", err)
             }
         }
     }

@@ -8,6 +8,9 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.UniversalFilesApp
+import com.example.data.installer.PackageInstallEvents
+import com.example.data.installer.PackageInstallManager
+import com.example.data.installer.PackageInstallState
 import com.example.data.storage.ArchiveEngine
 import com.example.data.storage.FileSystemRepository
 import com.example.model.AppSettings
@@ -73,6 +76,8 @@ class IncomingFileViewModel(application: Application) : AndroidViewModel(applica
     private val app = application as UniversalFilesApp
     val fileSystem: FileSystemRepository = app.fileSystem
     private val vaultRepository by lazy { app.vaultRepository }
+    val packageInstallManager = PackageInstallManager(application)
+    val packageInstallState: StateFlow<PackageInstallState> = packageInstallManager.state
 
     val settings: StateFlow<AppSettings> = app.preferences.settingsFlow.stateIn(
         scope = viewModelScope,
@@ -87,6 +92,19 @@ class IncomingFileViewModel(application: Application) : AndroidViewModel(applica
     val events = _events.asSharedFlow()
 
     private var pendingVaultItem: FileItem? = null
+
+    init {
+        viewModelScope.launch {
+            PackageInstallEvents.events.collect { event ->
+                packageInstallManager.onSessionEvent(event)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        packageInstallManager.dismiss()
+        super.onCleared()
+    }
 
     fun loadFromIntent(intent: Intent?) {
         val uris = IncomingFileResolver.extractIncomingUris(intent)
@@ -637,11 +655,69 @@ class IncomingFileViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun inspectApkPackage(item: FileItem) {
+        viewModelScope.launch {
+            packageInstallManager.inspectPackage(item)
+        }
+    }
+
+    fun startPackageInstall() {
+        val st = packageInstallManager.state.value
+        val (item, metadata) = when (st) {
+            is PackageInstallState.Ready -> st.item to st.metadata
+            is PackageInstallState.NeedsInstallPermission -> st.item to st.metadata
+            is PackageInstallState.Error -> if (st.item != null && st.metadata != null) st.item to st.metadata else return
+            else -> return
+        }
+        viewModelScope.launch {
+            packageInstallManager.startInstall(item, metadata)
+        }
+    }
+
+    fun launchNativeApkInstall() {
+        val st = packageInstallManager.state.value
+        val (item, metadata) = when (st) {
+            is PackageInstallState.Ready -> st.item to st.metadata
+            is PackageInstallState.NeedsInstallPermission -> st.item to st.metadata
+            is PackageInstallState.Error -> if (st.item != null && st.metadata != null) st.item to st.metadata else return
+            else -> return
+        }
+        if (!packageInstallManager.launchNativeApkInstallerIntent(item, metadata)) {
+            _events.tryEmit(IncomingUiEvent.Snackbar("Could not open Android's package installer."))
+        }
+    }
+
+    fun recheckPackageInstallPermission() {
+        packageInstallManager.recheckInstallPermission()
+    }
+
+    fun createUnknownSourcesSettingsIntent(): Intent =
+        packageInstallManager.createUnknownSourcesSettingsIntent()
+
+    fun launchInstalledApp(packageName: String) {
+        packageInstallManager.launchInstalledApp(packageName)
+            .onFailure { err ->
+                _events.tryEmit(IncomingUiEvent.Snackbar(err.message ?: "Unable to open installed app."))
+            }
+    }
+
+    fun openAppInfoSettings(packageName: String) {
+        if (!packageInstallManager.openAppInfoSettings(packageName)) {
+            _events.tryEmit(IncomingUiEvent.Snackbar("Unable to open Android App Info."))
+        }
+    }
+
+    fun launchUninstallApp(packageName: String) {
+        if (!packageInstallManager.launchUninstallIntent(packageName)) {
+            _events.tryEmit(IncomingUiEvent.Snackbar("Unable to launch Android uninstall dialog."))
+        }
+    }
+
     fun openActiveExternally() {
         val entry = _uiState.value.activeEntry ?: return
         if (entry.isApkPackage) {
             _events.tryEmit(
-                IncomingUiEvent.Snackbar("APK files are inspected read-only in SLYDE for security and are never auto-installed.")
+                IncomingUiEvent.Snackbar("Tap Install to launch Android's official package confirmation dialog.")
             )
             return
         }

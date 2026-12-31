@@ -41,6 +41,9 @@ import com.example.data.installer.PackageArchiveUtils
 import com.example.data.installer.PackageInstallEvents
 import com.example.data.installer.PackageInstallManager
 import com.example.data.installer.PackageInstallState
+import com.example.data.installer.AppUpdateManager
+import com.example.data.installer.AppUpdateState
+import com.example.data.installer.GithubReleaseInfo
 import com.example.data.storage.ArchiveEngine
 import com.example.data.storage.DeletionBatchProgress
 import com.example.data.storage.DeletionBatchResult
@@ -229,6 +232,8 @@ sealed interface ActiveViewer {
     data class EpubReader(val item: FileItem) : ActiveViewer
     data class OfficeViewer(val item: FileItem) : ActiveViewer
     data class ArchiveViewer(val item: FileItem) : ActiveViewer
+    data class ApkExplorer(val item: FileItem) : ActiveViewer
+    data class UniversalViewer(val item: FileItem) : ActiveViewer
     data class UnsupportedFile(val item: FileItem, val detected: DetectedFileType) : ActiveViewer
 }
 
@@ -448,6 +453,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val packageInstallState: StateFlow<PackageInstallState> = packageInstallManager.state
     val usbDevices: StateFlow<List<UsbOtgDevice>> = usbOtgManager.devices
     val transferState: StateFlow<TransferProgressState> = fileTransferManager.state
+    val appUpdateManager = AppUpdateManager(application)
+    val appUpdateState: StateFlow<AppUpdateState> = appUpdateManager.state
 
     private val _folderSizes = MutableStateFlow<Map<String, Long>>(emptyMap())
     val folderSizes: StateFlow<Map<String, Long>> = _folderSizes.asStateFlow()
@@ -1399,72 +1406,112 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            val detected = FileTypeDetector.detect(getApplication(), item)
-            val resolvedItem = item.copy(
-                mimeType = detected.detectedMimeType,
-                category = if (detected.category != FileCategory.OTHER) detected.category else item.category
-            )
-            if (recordHistory) {
-                _isViewingVaultItem.value = false
-                repository.recordRecentAccess(resolvedItem, trackHistory = settings.value.trackPlaybackHistory)
-            }
+            runCatching {
+                val detected = FileTypeDetector.detect(getApplication(), item)
+                val resolvedItem = item.copy(
+                    mimeType = detected.detectedMimeType,
+                    category = if (detected.category != FileCategory.OTHER) detected.category else item.category
+                )
+                if (recordHistory) {
+                    _isViewingVaultItem.value = false
+                    runCatching {
+                        repository.recordRecentAccess(resolvedItem, trackHistory = settings.value.trackPlaybackHistory)
+                    }.onFailure { err ->
+                        android.util.Log.w("MainViewModel", "Failed recording recent access", err)
+                    }
+                }
 
-            if (detected.extensionMismatch) {
-                _events.tryEmit(UiEvent.Snackbar("Detected actual format: ${detected.formatLabel} (.${detected.declaredExtension})"))
-            }
+                if (detected.extensionMismatch) {
+                    _events.tryEmit(UiEvent.Snackbar("Detected actual format: ${detected.formatLabel} (.${detected.declaredExtension})"))
+                }
 
-            if (PackageArchiveUtils.isInstallablePackage(resolvedItem)) {
-                openPackageInstaller(resolvedItem)
-                return@launch
-            }
+                if (PackageArchiveUtils.isInstallablePackage(resolvedItem)) {
+                    openApkExplorer(resolvedItem)
+                    return@runCatching
+                }
 
-            when (detected.viewerKind) {
-                UniversalViewerKind.IMAGE -> {
-                    val list = imageContextList ?: findSiblingItems(resolvedItem, FileCategory.IMAGE)
-                    val idx = list.indexOfFirst { it.uri == resolvedItem.uri }.coerceAtLeast(0)
-                    _activeViewer.value = ActiveViewer.ImageViewer(
-                        items = list,
-                        initialIndex = idx,
-                        isExternal = playbackSource == PlaybackSource.EXTERNAL
-                    )
+                when (detected.viewerKind) {
+                    UniversalViewerKind.IMAGE -> {
+                        val list = imageContextList ?: findSiblingItems(resolvedItem, FileCategory.IMAGE)
+                        val idx = list.indexOfFirst { it.uri == resolvedItem.uri }.coerceAtLeast(0)
+                        _activeViewer.value = ActiveViewer.ImageViewer(
+                            items = list,
+                            initialIndex = idx,
+                            isExternal = playbackSource == PlaybackSource.EXTERNAL
+                        )
+                    }
+                    UniversalViewerKind.VIDEO -> {
+                        val siblings = videoContextList?.ifEmpty { listOf(resolvedItem) }
+                            ?: findSiblingItems(resolvedItem, FileCategory.VIDEO)
+                        _activeViewer.value = ActiveViewer.VideoPlayer(resolvedItem, siblings, playbackSource)
+                    }
+                    UniversalViewerKind.AUDIO -> {
+                        val siblings = findSiblingItems(resolvedItem, FileCategory.AUDIO)
+                        val idx = siblings.indexOfFirst { it.uri == resolvedItem.uri }.coerceAtLeast(0)
+                        refreshAudioOutputDevices()
+                        audioPlaybackManager.playQueue(
+                            items = siblings,
+                            startIndex = idx,
+                            expandPlayer = true,
+                            resumeIfSaved = settings.value.rememberPlaybackPosition
+                        )
+                    }
+                    UniversalViewerKind.PDF -> {
+                        _activeViewer.value = ActiveViewer.PdfPreview(resolvedItem)
+                    }
+                    UniversalViewerKind.TEXT_CODE -> {
+                        _activeViewer.value = ActiveViewer.TextPreview(resolvedItem)
+                    }
+                    UniversalViewerKind.EPUB -> {
+                        _activeViewer.value = ActiveViewer.EpubReader(resolvedItem)
+                    }
+                    UniversalViewerKind.OFFICE_OOXML -> {
+                        _activeViewer.value = ActiveViewer.OfficeViewer(resolvedItem)
+                    }
+                    UniversalViewerKind.ARCHIVE_BROWSEABLE -> {
+                        if (detected.formatLabel == "APK" || detected.formatLabel == "XAPK") {
+                            _activeViewer.value = ActiveViewer.ApkExplorer(resolvedItem)
+                        } else {
+                            _activeViewer.value = ActiveViewer.ArchiveViewer(resolvedItem)
+                        }
+                    }
+                    UniversalViewerKind.ARCHIVE_EXTERNAL_ONLY,
+                    UniversalViewerKind.EXTERNAL_FALLBACK,
+                    UniversalViewerKind.CORRUPT_OR_EMPTY -> {
+                        if (detected.formatLabel in setOf("AXML", "DEX", "ARSC", "ELF")) {
+                            _activeViewer.value = ActiveViewer.UniversalViewer(resolvedItem)
+                        } else {
+                            _activeViewer.value = ActiveViewer.UnsupportedFile(resolvedItem, detected)
+                        }
+                    }
                 }
-                UniversalViewerKind.VIDEO -> {
-                    val siblings = videoContextList?.ifEmpty { listOf(resolvedItem) }
-                        ?: findSiblingItems(resolvedItem, FileCategory.VIDEO)
-                    _activeViewer.value = ActiveViewer.VideoPlayer(resolvedItem, siblings, playbackSource)
-                }
-                UniversalViewerKind.AUDIO -> {
-                    val siblings = findSiblingItems(resolvedItem, FileCategory.AUDIO)
-                    val idx = siblings.indexOfFirst { it.uri == resolvedItem.uri }.coerceAtLeast(0)
-                    refreshAudioOutputDevices()
-                    audioPlaybackManager.playQueue(
-                        items = siblings,
-                        startIndex = idx,
-                        expandPlayer = true,
-                        resumeIfSaved = settings.value.rememberPlaybackPosition
-                    )
-                }
-                UniversalViewerKind.PDF -> {
-                    _activeViewer.value = ActiveViewer.PdfPreview(resolvedItem)
-                }
-                UniversalViewerKind.TEXT_CODE -> {
-                    _activeViewer.value = ActiveViewer.TextPreview(resolvedItem)
-                }
-                UniversalViewerKind.EPUB -> {
-                    _activeViewer.value = ActiveViewer.EpubReader(resolvedItem)
-                }
-                UniversalViewerKind.OFFICE_OOXML -> {
-                    _activeViewer.value = ActiveViewer.OfficeViewer(resolvedItem)
-                }
-                UniversalViewerKind.ARCHIVE_BROWSEABLE -> {
-                    _activeViewer.value = ActiveViewer.ArchiveViewer(resolvedItem)
-                }
-                UniversalViewerKind.ARCHIVE_EXTERNAL_ONLY,
-                UniversalViewerKind.EXTERNAL_FALLBACK,
-                UniversalViewerKind.CORRUPT_OR_EMPTY -> {
-                    _activeViewer.value = ActiveViewer.UnsupportedFile(resolvedItem, detected)
-                }
+            }.onFailure { err ->
+                android.util.Log.e("MainViewModel", "Failed opening file ${item.name} (${item.uri})", err)
+                _events.tryEmit(UiEvent.Snackbar("Unable to open ${item.name}: ${err.message ?: "file unavailable"}"))
             }
+        }
+    }
+
+    fun openApkExplorer(item: FileItem) {
+        _activeViewer.value = ActiveViewer.ApkExplorer(item)
+        openPackageInstaller(item)
+    }
+
+    fun openRebuiltApkFile(file: File) {
+        val rebuiltItem = repository.fileSystem.fileToItem(file)
+        openApkExplorer(rebuiltItem)
+    }
+
+    fun openUniversalViewer(item: FileItem) {
+        _activeViewer.value = ActiveViewer.UniversalViewer(item)
+    }
+
+    fun openExternalDocumentUri(uri: Uri) {
+        viewModelScope.launch {
+            val item = withContext(Dispatchers.IO) {
+                buildFileItemFromExternalUri(uri)
+            }
+            openFileItem(item, listOf(item))
         }
     }
 
@@ -1511,25 +1558,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val activeIdx = intent.getIntExtra(IncomingFileResolver.EXTRA_INCOMING_ACTIVE_INDEX, 0)
             .coerceIn(0, uris.lastIndex)
-        val items = uris.mapIndexed { idx, uri ->
-            buildFileItemFromExternalUri(uri, intent.type).let { built ->
-                val sanitized = IncomingFileResolver.sanitizeUntrustedFileName(built.name, idx)
-                if (sanitized != built.name) built.copy(name = sanitized) else built
+        viewModelScope.launch {
+            val items = withContext(Dispatchers.IO) {
+                uris.mapIndexed { idx, uri ->
+                    buildFileItemFromExternalUri(uri, intent.type).let { built ->
+                        val sanitized = IncomingFileResolver.sanitizeUntrustedFileName(built.name, idx)
+                        if (sanitized != built.name) built.copy(name = sanitized) else built
+                    }
+                }
             }
+            val targetItem = items.getOrNull(activeIdx) ?: return@launch
+            val contextList = if (targetItem.category == FileCategory.IMAGE) {
+                items.filter { it.category == FileCategory.IMAGE }.ifEmpty { listOf(targetItem) }
+            } else {
+                listOf(targetItem)
+            }
+            val videoList = items.filter { it.category == FileCategory.VIDEO }.ifEmpty { listOf(targetItem) }
+            openFileItem(
+                item = targetItem,
+                imageContextList = contextList,
+                playbackSource = PlaybackSource.EXTERNAL,
+                videoContextList = videoList
+            )
         }
-        val targetItem = items.getOrNull(activeIdx) ?: return
-        val contextList = if (targetItem.category == FileCategory.IMAGE) {
-            items.filter { it.category == FileCategory.IMAGE }.ifEmpty { listOf(targetItem) }
-        } else {
-            listOf(targetItem)
-        }
-        val videoList = items.filter { it.category == FileCategory.VIDEO }.ifEmpty { listOf(targetItem) }
-        openFileItem(
-            item = targetItem,
-            imageContextList = contextList,
-            playbackSource = PlaybackSource.EXTERNAL,
-            videoContextList = videoList
-        )
     }
 
     /**
@@ -1753,7 +1804,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeViewer() {
+        val wasApkExplorer = _activeViewer.value is ActiveViewer.ApkExplorer
         _activeViewer.value = null
+        if (wasApkExplorer) {
+            packageInstallManager.dismiss()
+        }
         cleanupActiveVaultPreviewState()
     }
 
@@ -1937,6 +1992,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val st = packageInstallManager.state.value
         val (item, metadata) = when (st) {
             is PackageInstallState.Ready -> st.item to st.metadata
+            is PackageInstallState.NeedsInstallPermission -> st.item to st.metadata
             is PackageInstallState.Error -> if (st.item != null && st.metadata != null) st.item to st.metadata else return
             else -> return
         }
@@ -1947,11 +2003,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun launchNativeApkInstall() {
         val st = packageInstallManager.state.value
-        if (st is PackageInstallState.Ready) {
-            val launched = packageInstallManager.launchNativeApkInstallerIntent(st.item, st.metadata)
-            if (!launched) {
-                _events.tryEmit(UiEvent.Snackbar("Could not open Android's package installer."))
+        val (item, metadata) = when (st) {
+            is PackageInstallState.Ready -> st.item to st.metadata
+            is PackageInstallState.NeedsInstallPermission -> st.item to st.metadata
+            is PackageInstallState.Error -> if (st.item != null && st.metadata != null) st.item to st.metadata else return
+            else -> return
+        }
+        val launched = packageInstallManager.launchNativeApkInstallerIntent(item, metadata)
+        if (!launched) {
+            _events.tryEmit(UiEvent.Snackbar("Could not open Android's package installer."))
+        }
+    }
+
+    fun launchInstalledApp(packageName: String) {
+        packageInstallManager.launchInstalledApp(packageName)
+            .onFailure { err ->
+                _events.tryEmit(UiEvent.Snackbar(err.message ?: "Unable to open installed app."))
             }
+    }
+
+    fun openAppInfoSettings(packageName: String) {
+        if (!packageInstallManager.openAppInfoSettings(packageName)) {
+            _events.tryEmit(UiEvent.Snackbar("Unable to open Android App Info."))
+        }
+    }
+
+    fun launchUninstallApp(packageName: String) {
+        if (!packageInstallManager.launchUninstallIntent(packageName)) {
+            _events.tryEmit(UiEvent.Snackbar("Unable to launch Android uninstall dialog."))
         }
     }
 
@@ -3910,6 +3989,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun consumePendingNotificationRoute() {
         _pendingNotificationRoute.value = null
+    }
+
+    fun checkForAppUpdates(manual: Boolean = true) {
+        viewModelScope.launch {
+            appUpdateManager.checkForUpdates(manual)
+        }
+    }
+
+    fun downloadAppUpdate(release: GithubReleaseInfo) {
+        viewModelScope.launch {
+            appUpdateManager.downloadUpdate(release)
+        }
+    }
+
+    fun resetAppUpdateState() {
+        appUpdateManager.resetState()
     }
 }
 

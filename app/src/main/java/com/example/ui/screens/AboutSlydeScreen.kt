@@ -36,18 +36,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.example.data.installer.AppUpdateState
+import com.example.data.installer.GithubReleaseInfo
+import java.io.File
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -152,6 +159,10 @@ private fun readInstalledAppMeta(context: Context): InstalledAppMeta {
 @Composable
 fun AboutSlydeScreen(
     onBack: () -> Unit,
+    updateState: AppUpdateState = AppUpdateState.Idle,
+    onCheckForUpdates: () -> Unit = {},
+    onDownloadUpdate: (GithubReleaseInfo) -> Unit = {},
+    onInspectDownloadedApk: (File) -> Unit = {},
     onOpenInstagram: (() -> Unit)? = null,
     onShowMessage: (String) -> Unit = {}
 ) {

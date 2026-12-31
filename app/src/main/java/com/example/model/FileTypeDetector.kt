@@ -148,6 +148,48 @@ object FileTypeDetector {
         if (startsWithAscii(b, "%PDF-")) {
             return SignatureMatch(FileCategory.DOCUMENT, "PDF", "application/pdf", UniversalViewerKind.PDF)
         }
+        // Binary Android XML (compiled AndroidManifest.xml / res/*.xml): 03 00 08 00
+        if (startsWithBytes(b, 0x03, 0x00, 0x08, 0x00)) {
+            return SignatureMatch(
+                FileCategory.CODE,
+                "AXML",
+                "application/octet-stream",
+                UniversalViewerKind.EXTERNAL_FALLBACK,
+                note = "Compiled binary Android XML (AXML). Inspect in Universal Viewer to decode readable XML."
+            )
+        }
+        // Dalvik Executable (DEX): dex\n...\0
+        if (b.size >= 8 && b[0] == 'd'.code.toByte() && b[1] == 'e'.code.toByte() &&
+            b[2] == 'x'.code.toByte() && b[3] == '\n'.code.toByte() && b[7] == 0.toByte()
+        ) {
+            return SignatureMatch(
+                FileCategory.CODE,
+                "DEX",
+                "application/x-dex",
+                UniversalViewerKind.EXTERNAL_FALLBACK,
+                note = "Compiled Dalvik bytecode (DEX). Inspect in Universal Viewer for header, classes, and strings."
+            )
+        }
+        // Android compiled resource table (resources.arsc): 02 00 0C 00
+        if (startsWithBytes(b, 0x02, 0x00, 0x0C, 0x00)) {
+            return SignatureMatch(
+                FileCategory.OTHER,
+                "ARSC",
+                "application/octet-stream",
+                UniversalViewerKind.EXTERNAL_FALLBACK,
+                note = "Compiled Android resource table (resources.arsc). Inspect in Universal Viewer."
+            )
+        }
+        // Native ELF shared library (.so): 7F 45 4C 46
+        if (startsWithBytes(b, 0x7F, 0x45, 0x4C, 0x46)) {
+            return SignatureMatch(
+                FileCategory.OTHER,
+                "ELF",
+                "application/x-elf",
+                UniversalViewerKind.EXTERNAL_FALLBACK,
+                note = "Native ELF binary/library (.so). Inspect in Universal Viewer for ABI and section metadata."
+            )
+        }
         // RTF: {\rtf
         if (startsWithAscii(b, "{\\rtf")) {
             return SignatureMatch(FileCategory.DOCUMENT, "RTF", "application/rtf", UniversalViewerKind.TEXT_CODE)

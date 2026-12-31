@@ -157,7 +157,9 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StorageAnalyticsScreen
 import com.example.ui.screens.SwipeCleanerScreen
 import com.example.ui.screens.TrashScreen
+import com.example.ui.screens.ApkExplorerEditorScreen
 import com.example.ui.screens.UniversalAudioPlayerScreen
+import com.example.ui.screens.UniversalFileViewerScreen
 import com.example.ui.screens.UnsupportedFormatScreen
 import com.example.ui.screens.VideoPlayerScreen
 import com.example.ui.screens.VideosScreen
@@ -643,8 +645,7 @@ private fun SlydeFixRoot(
             runCatching {
                 context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val item = viewModel.buildFileItemFromExternalUri(uri)
-            viewModel.openFileItem(item, listOf(item))
+            viewModel.openExternalDocumentUri(uri)
         }
     }
 
@@ -1206,7 +1207,7 @@ private fun SlydeFixRoot(
                             }
                         },
                         onRefreshUsb = { viewModel.refreshUsbDevices() },
-                        onInstallPackage = { item -> viewModel.openPackageInstaller(item) },
+                        onInstallPackage = { item -> viewModel.openApkExplorer(item) },
                         onCalculateFolderSize = { item -> viewModel.calculateFolderSize(item) },
                         onCancelTransfer = { viewModel.cancelTransfer() },
                         onRetryTransfer = { viewModel.retryTransfer() },
@@ -1832,12 +1833,48 @@ private fun SlydeFixRoot(
                     onOpenExternal = { viewModel.openExternally(viewer.item) },
                     onShare = { viewModel.shareItems(listOf(viewer.item)) }
                 )
+                is ActiveViewer.ApkExplorer -> ApkExplorerEditorScreen(
+                    item = viewer.item,
+                    onBack = { viewModel.closeViewer() },
+                    onPreviewEntry = { arch, entryName -> viewModel.previewArchiveEntry(arch, entryName) },
+                    onOpenExternal = { viewModel.openExternally(viewer.item) },
+                    onShare = { viewModel.shareItems(listOf(viewer.item)) },
+                    onShareRebuiltFile = { file ->
+                        val rebuilt = viewModel.repository.fileSystem.fileToItem(file)
+                        viewModel.shareItems(listOf(rebuilt))
+                    },
+                    onOpenRebuiltFile = { file -> viewModel.openRebuiltApkFile(file) },
+                    installState = packageInstallState,
+                    onInstallClick = { viewModel.startPackageInstall() },
+                    onNativeInstallClick = { viewModel.launchNativeApkInstall() },
+                    onRequestInstallPermission = {
+                        runCatching {
+                            unknownSourcesLauncher.launch(viewModel.createUnknownSourcesSettingsIntent())
+                        }
+                    },
+                    onRetryInspectPackage = { viewModel.openPackageInstaller(viewer.item) },
+                    onOpenInstalledApp = { pkg ->
+                        viewModel.launchInstalledApp(pkg.orEmpty())
+                    },
+                    onOpenAppInfo = { pkg -> viewModel.openAppInfoSettings(pkg) },
+                    onUninstallApp = { pkg -> viewModel.launchUninstallApp(pkg) }
+                )
+                is ActiveViewer.UniversalViewer -> UniversalFileViewerScreen(
+                    uri = viewer.item.uri,
+                    fileName = viewer.item.name,
+                    mimeType = viewer.item.mimeType,
+                    fileSizeBytes = viewer.item.sizeBytes,
+                    onBack = { viewModel.closeViewer() },
+                    onOpenExternal = { viewModel.openExternally(viewer.item) },
+                    onShare = { viewModel.shareItems(listOf(viewer.item)) }
+                )
                 is ActiveViewer.UnsupportedFile -> UnsupportedFormatScreen(
                     item = viewer.item,
                     detected = viewer.detected,
                     onBack = { viewModel.closeViewer() },
                     onOpenExternal = { viewModel.openExternally(viewer.item) },
-                    onShare = { viewModel.shareItems(listOf(viewer.item)) }
+                    onShare = { viewModel.shareItems(listOf(viewer.item)) },
+                    onInspectUniversal = { viewModel.openUniversalViewer(viewer.item) }
                 )
                 null -> Unit
             }
@@ -1933,13 +1970,21 @@ private fun SlydeFixRoot(
         )
     }
 
-    // APK / XAPK Package Installer Sheet
-    if (packageInstallState !is PackageInstallState.Idle) {
+    // APK / XAPK Package Installer Sheet (fallback only when unified ApkExplorer is not open)
+    if (packageInstallState !is PackageInstallState.Idle && activeViewer !is ActiveViewer.ApkExplorer) {
         ApkInstallerSheet(
             state = packageInstallState,
             liquidGlassEnabled = settings.liquidGlassEnabled,
             onInstallClick = { viewModel.startPackageInstall() },
             onNativeInstallClick = { viewModel.launchNativeApkInstall() },
+            onInspectApkClick = {
+                val st = packageInstallState
+                if (st is PackageInstallState.Ready) {
+                    val target = st.item
+                    viewModel.dismissPackageInstaller()
+                    viewModel.openApkExplorer(target)
+                }
+            },
             onRequestPermissionClick = {
                 runCatching {
                     unknownSourcesLauncher.launch(viewModel.createUnknownSourcesSettingsIntent())

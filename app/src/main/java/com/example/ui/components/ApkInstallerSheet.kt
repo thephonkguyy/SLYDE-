@@ -73,6 +73,7 @@ fun ApkInstallerSheet(
     liquidGlassEnabled: Boolean,
     onInstallClick: () -> Unit,
     onNativeInstallClick: () -> Unit,
+    onInspectApkClick: (() -> Unit)? = null,
     onRequestPermissionClick: () -> Unit,
     onRetryClick: () -> Unit,
     onDismiss: () -> Unit
@@ -256,6 +257,23 @@ fun ApkInstallerSheet(
                                 },
                                 maxLines = 1
                             )
+                        }
+                    }
+                    if (state.metadata.kind == PackageKind.APK && onInspectApkClick != null) {
+                        OutlinedButton(
+                            onClick = onInspectApkClick,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("apk_inspect_editor_button")
+                        ) {
+                            Icon(
+                                Icons.Outlined.Layers,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Inspect / Edit APK Contents", maxLines = 1)
                         }
                     }
                 }

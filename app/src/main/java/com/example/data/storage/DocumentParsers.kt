@@ -2,6 +2,7 @@ package com.example.data.storage
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
@@ -11,6 +12,7 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.StringReader
 import java.util.Locale
+import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 
 data class EpubChapter(
@@ -124,11 +126,15 @@ object DocumentParsers {
         orderedPaths.forEachIndexed { idx, path ->
             val rawBytes = entries[path] ?: entries.entries.firstOrNull { it.key.equals(path, ignoreCase = true) }?.value
             if (rawBytes != null) {
-                val html = rawBytes.toString(Charsets.UTF_8)
-                val extracted = extractReadableHtml(html)
-                if (extracted.isNotBlank()) {
-                    val heading = extractHtmlTitle(html) ?: "Chapter ${chapters.size + 1}"
-                    chapters.add(EpubChapter(id = "$idx:$path", title = heading, textContent = extracted))
+                runCatching {
+                    val html = rawBytes.toString(Charsets.UTF_8)
+                    val extracted = extractReadableHtml(html)
+                    if (extracted.isNotBlank()) {
+                        val heading = extractHtmlTitle(html) ?: "Chapter ${chapters.size + 1}"
+                        chapters.add(EpubChapter(id = "$idx:$path", title = heading, textContent = extracted))
+                    }
+                }.onFailure { err ->
+                    Log.w("DocumentParsers", "Skipped unreadable EPUB chapter: $path", err)
                 }
             }
         }
@@ -197,11 +203,16 @@ object DocumentParsers {
             .sortedBy { extractTrailingInt(it) }
         if (sheetPaths.isEmpty()) error("No worksheets found inside XLSX")
 
-        val sheets = sheetPaths.mapIndexed { idx, path ->
-            val xml = entries[path]?.toString(Charsets.UTF_8).orEmpty()
-            val rows = parseWorksheetRows(xml, sharedStrings)
-            ExcelSheet(name = "Sheet ${idx + 1}", rows = rows)
+        val sheets = sheetPaths.mapIndexedNotNull { idx, path ->
+            runCatching {
+                val xml = entries[path]?.toString(Charsets.UTF_8).orEmpty()
+                val rows = parseWorksheetRows(xml, sharedStrings)
+                ExcelSheet(name = "Sheet ${idx + 1}", rows = rows)
+            }.onFailure { err ->
+                Log.w("DocumentParsers", "Skipped unreadable XLSX sheet: $path", err)
+            }.getOrNull()
         }
+        if (sheets.isEmpty()) error("No readable worksheets found inside XLSX")
         return OfficeDocumentContent.SpreadsheetDoc(sheets)
     }
 
@@ -270,28 +281,33 @@ object DocumentParsers {
             .sortedBy { extractTrailingInt(it) }
         if (slidePaths.isEmpty()) error("No slides found inside PPTX")
 
-        val slides = slidePaths.mapIndexed { idx, path ->
-            val xml = entries[path]?.toString(Charsets.UTF_8).orEmpty()
-            val lines = mutableListOf<String>()
-            val parser = newXmlParser(xml)
-            var event = parser.eventType
-            val current = StringBuilder()
-            while (event != XmlPullParser.END_DOCUMENT) {
-                when (event) {
-                    XmlPullParser.TEXT -> current.append(parser.text.orEmpty())
-                    XmlPullParser.END_TAG -> {
-                        val tag = parser.name
-                        if (tag == "a:p" || tag == "p") {
-                            val line = current.toString().trim()
-                            if (line.isNotEmpty()) lines.add(line)
-                            current.clear()
+        val slides = slidePaths.mapIndexedNotNull { idx, path ->
+            runCatching {
+                val xml = entries[path]?.toString(Charsets.UTF_8).orEmpty()
+                val lines = mutableListOf<String>()
+                val parser = newXmlParser(xml)
+                var event = parser.eventType
+                val current = StringBuilder()
+                while (event != XmlPullParser.END_DOCUMENT) {
+                    when (event) {
+                        XmlPullParser.TEXT -> current.append(parser.text.orEmpty())
+                        XmlPullParser.END_TAG -> {
+                            val tag = parser.name
+                            if (tag == "a:p" || tag == "p") {
+                                val line = current.toString().trim()
+                                if (line.isNotEmpty()) lines.add(line)
+                                current.clear()
+                            }
                         }
                     }
+                    event = parser.next()
                 }
-                event = parser.next()
-            }
-            OfficeSlide(number = idx + 1, lines = lines.ifEmpty { listOf("(Visual or empty slide)") })
+                OfficeSlide(number = idx + 1, lines = lines.ifEmpty { listOf("(Visual or empty slide)") })
+            }.onFailure { err ->
+                Log.w("DocumentParsers", "Skipped unreadable PPTX slide: $path", err)
+            }.getOrNull()
         }
+        if (slides.isEmpty()) error("No readable slides found inside PPTX")
         return OfficeDocumentContent.PresentationDoc(slides)
     }
 
@@ -365,13 +381,40 @@ object DocumentParsers {
     }
 
     fun extractReadableHtml(html: String): String {
-        val withoutScripts = html
-            .replace(Regex("(?is)<style.*?</style>"), " ")
-            .replace(Regex("(?is)<script.*?</script>"), " ")
-            .replace(Regex("(?is)<head.*?</head>"), " ")
-            .replace(Regex("(?i)<(br|p|div|h[1-6]|li|tr)[^>]*>"), "\n")
-            .replace(Regex("(?is)<[^>]+>"), "")
-        return decodeHtmlEntities(withoutScripts)
+        val sb = StringBuilder(html.length.coerceAtMost(256 * 1024))
+        val len = html.length
+        var i = 0
+        var skipUntilTag: String? = null
+        while (i < len) {
+            val ch = html[i]
+            if (ch == '<') {
+                val close = html.indexOf('>', i + 1)
+                if (close < 0) break
+                val rawTag = html.substring(i + 1, close).trim()
+                val isClosing = rawTag.startsWith('/')
+                val tagName = rawTag.removePrefix("/")
+                    .takeWhile { it.isLetterOrDigit() }
+                    .lowercase(Locale.ROOT)
+                if (skipUntilTag != null) {
+                    if (isClosing && tagName == skipUntilTag) {
+                        skipUntilTag = null
+                        sb.append(' ')
+                    }
+                } else {
+                    when (tagName) {
+                        "style", "script", "head" -> if (!isClosing && !rawTag.endsWith("/")) {
+                            skipUntilTag = tagName
+                        }
+                        "br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6" -> sb.append('\n')
+                    }
+                }
+                i = close + 1
+            } else {
+                if (skipUntilTag == null) sb.append(ch)
+                i++
+            }
+        }
+        return decodeHtmlEntities(sb.toString())
             .lines()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -379,11 +422,34 @@ object DocumentParsers {
     }
 
     private fun extractHtmlTitle(html: String): String? {
-        val hMatch = Regex("(?is)<h[1-3][^>]*>(.*?)</h[1-3]>").find(html)?.groupValues?.getOrNull(1)
-            ?.replace(Regex("<[^>]+>"), "")?.trim()
-        if (!hMatch.isNullOrBlank()) return decodeHtmlEntities(hMatch)
-        val tMatch = Regex("(?is)<title[^>]*>(.*?)</title>").find(html)?.groupValues?.getOrNull(1)?.trim()
-        return tMatch?.takeIf { it.isNotBlank() }?.let { decodeHtmlEntities(it) }
+        val sample = if (html.length > 16_384) html.substring(0, 16_384) else html
+        val hMatch = extractFirstTagText(sample, setOf("h1", "h2", "h3"))
+        if (!hMatch.isNullOrBlank()) return hMatch
+        return extractFirstTagText(sample, setOf("title"))
+    }
+
+    private fun extractFirstTagText(html: String, tags: Set<String>): String? {
+        var i = 0
+        val len = html.length
+        while (i < len) {
+            val start = html.indexOf('<', i)
+            if (start < 0) return null
+            val end = html.indexOf('>', start + 1)
+            if (end < 0) return null
+            val raw = html.substring(start + 1, end).trim()
+            val name = raw.takeWhile { it.isLetterOrDigit() }.lowercase(Locale.ROOT)
+            if (name in tags && !raw.startsWith('/') && !raw.endsWith('/')) {
+                val closeToken = "</$name"
+                val closeIdx = html.indexOf(closeToken, end + 1, ignoreCase = true)
+                if (closeIdx > end) {
+                    val inner = html.substring(end + 1, closeIdx)
+                    val cleaned = extractReadableHtml(inner).trim()
+                    if (cleaned.isNotEmpty()) return cleaned
+                }
+            }
+            i = end + 1
+        }
+        return null
     }
 
     private fun decodeHtmlEntities(s: String): String = s
@@ -421,7 +487,7 @@ object DocumentParsers {
         val map = LinkedHashMap<String, ByteArray>()
         var cumulativeBytes = 0
         ZipInputStream(inputStream).use { zis ->
-            var entry = zis.nextEntry
+            var entry = try { zis.nextEntry } catch (_: ZipException) { null }
             while (entry != null && map.size < MAX_ZIP_ENTRIES && cumulativeBytes < MAX_TOTAL_BYTES) {
                 if (!entry.isDirectory && isReadableDocumentZipEntry(entry.name)) {
                     val out = ByteArrayOutputStream()
@@ -429,7 +495,11 @@ object DocumentParsers {
                     var total = 0
                     val allowedForEntry = minOf(MAX_ENTRY_BYTES, MAX_TOTAL_BYTES - cumulativeBytes)
                     while (total < allowedForEntry) {
-                        val read = zis.read(buf, 0, minOf(buf.size, allowedForEntry - total))
+                        val read = try {
+                            zis.read(buf, 0, minOf(buf.size, allowedForEntry - total))
+                        } catch (_: ZipException) {
+                            -1
+                        }
                         if (read <= 0) break
                         out.write(buf, 0, read)
                         total += read
@@ -437,8 +507,8 @@ object DocumentParsers {
                     cumulativeBytes += total
                     map[entry.name] = out.toByteArray()
                 }
-                zis.closeEntry()
-                entry = zis.nextEntry
+                runCatching { zis.closeEntry() }
+                entry = try { zis.nextEntry } catch (_: ZipException) { break }
             }
         }
         return map

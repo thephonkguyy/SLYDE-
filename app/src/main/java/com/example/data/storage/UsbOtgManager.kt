@@ -159,8 +159,12 @@ class UsbOtgManager(context: Context) {
         }
     }
 
+    private var usbPermissionReceiverRegistered = false
+    private var usbHardwareReceiverRegistered = false
+    private var mediaStateReceiverRegistered = false
+
     fun start() {
-        if (!receiversRegistered) {
+        if (!usbPermissionReceiverRegistered) {
             runCatching {
                 val permissionFilter = IntentFilter(ACTION_USB_PERMISSION)
                 ContextCompat.registerReceiver(
@@ -169,6 +173,13 @@ class UsbOtgManager(context: Context) {
                     permissionFilter,
                     ContextCompat.RECEIVER_NOT_EXPORTED
                 )
+                usbPermissionReceiverRegistered = true
+            }.onFailure { err ->
+                android.util.Log.w("UsbOtgManager", "Failed to register USB permission receiver", err)
+            }
+        }
+        if (!usbHardwareReceiverRegistered) {
+            runCatching {
                 val usbFilter = IntentFilter().apply {
                     addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
                     addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
@@ -179,6 +190,13 @@ class UsbOtgManager(context: Context) {
                     usbFilter,
                     ContextCompat.RECEIVER_EXPORTED
                 )
+                usbHardwareReceiverRegistered = true
+            }.onFailure { err ->
+                android.util.Log.w("UsbOtgManager", "Failed to register USB hardware receiver", err)
+            }
+        }
+        if (!mediaStateReceiverRegistered) {
+            runCatching {
                 val mediaFilter = IntentFilter().apply {
                     addAction(Intent.ACTION_MEDIA_MOUNTED)
                     addAction(Intent.ACTION_MEDIA_UNMOUNTED)
@@ -193,19 +211,29 @@ class UsbOtgManager(context: Context) {
                     mediaFilter,
                     ContextCompat.RECEIVER_EXPORTED
                 )
-                receiversRegistered = true
+                mediaStateReceiverRegistered = true
+            }.onFailure { err ->
+                android.util.Log.w("UsbOtgManager", "Failed to register media state receiver", err)
             }
         }
+        receiversRegistered = usbPermissionReceiverRegistered || usbHardwareReceiverRegistered || mediaStateReceiverRegistered
         refresh()
     }
 
     fun stop() {
-        if (receiversRegistered) {
+        if (usbPermissionReceiverRegistered) {
             runCatching { appContext.unregisterReceiver(usbPermissionReceiver) }
-            runCatching { appContext.unregisterReceiver(usbHardwareReceiver) }
-            runCatching { appContext.unregisterReceiver(mediaStateReceiver) }
-            receiversRegistered = false
+            usbPermissionReceiverRegistered = false
         }
+        if (usbHardwareReceiverRegistered) {
+            runCatching { appContext.unregisterReceiver(usbHardwareReceiver) }
+            usbHardwareReceiverRegistered = false
+        }
+        if (mediaStateReceiverRegistered) {
+            runCatching { appContext.unregisterReceiver(mediaStateReceiver) }
+            mediaStateReceiverRegistered = false
+        }
+        receiversRegistered = false
         scope.cancel()
     }
 
@@ -433,7 +461,7 @@ class UsbOtgManager(context: Context) {
                 UsbOtgDevice(
                     id = id,
                     displayName = displayName,
-                    filesystemLabel = volume.getDescription(appContext),
+                    filesystemLabel = runCatching { volume.getDescription(appContext) }.getOrNull(),
                     totalBytes = totalBytes,
                     freeBytes = freeBytes,
                     state = mappedState,

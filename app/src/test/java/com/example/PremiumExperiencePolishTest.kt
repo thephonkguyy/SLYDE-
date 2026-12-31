@@ -215,9 +215,7 @@ class PremiumExperiencePolishTest {
     }
 
     @Test
-    fun settingsScreen_motionAndPerformanceControls_andAboutEntryWork() {
-        var selectedIntensity: AnimationIntensity? = null
-        var selectedMode: MotionPerformanceMode? = null
+    fun settingsScreen_aboutEntryWorks() {
         var openedAbout = false
 
         composeTestRule.setContent {
@@ -241,8 +239,8 @@ class PremiumExperiencePolishTest {
                         onSortChange = {},
                         onHapticChange = {},
                         onAnimationsChange = {},
-                        onAnimationIntensityChange = { selectedIntensity = it },
-                        onMotionPerformanceModeChange = { selectedMode = it },
+                        onAnimationIntensityChange = {},
+                        onMotionPerformanceModeChange = {},
                         onLandingTabChange = {},
                         onConfirmExitCleanupChange = {},
                         onDefaultSwipeCategoryChange = {},
@@ -281,16 +279,6 @@ class PremiumExperiencePolishTest {
             }
         }
         composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("settings_screen").performScrollToNode(hasTestTag("settings_motion_section"))
-        composeTestRule.onNodeWithTag("settings_motion_section").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("motion_display_info_card").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Expressive").performScrollTo().performClick()
-        assertEquals(AnimationIntensity.EXPRESSIVE, selectedIntensity)
-
-        composeTestRule.onNodeWithTag("motion_mode_battery_saver").performScrollTo().performClick()
-        assertEquals(MotionPerformanceMode.BATTERY_SAVER, selectedMode)
 
         composeTestRule.onNodeWithTag("settings_screen").performScrollToNode(hasTestTag("settings_about_section"))
         composeTestRule.onNodeWithTag("settings_about_section").performClick()

@@ -1435,10 +1435,11 @@ private fun InlinePdfFirstPagePreviewRedesigned(item: FileItem, isActive: Boolea
         }
     }
 
+    val currentBitmap = bitmap
     when {
-        bitmap != null -> Box(modifier = Modifier.fillMaxSize()) {
+        currentBitmap != null -> Box(modifier = Modifier.fillMaxSize()) {
             Image(
-                bitmap = bitmap!!.asImageBitmap(),
+                bitmap = currentBitmap.asImageBitmap(),
                 contentDescription = "PDF preview",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier

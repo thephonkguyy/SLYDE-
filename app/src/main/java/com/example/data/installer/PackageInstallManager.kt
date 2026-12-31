@@ -35,6 +35,9 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.security.MessageDigest
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.util.Locale
 import java.util.UUID
 import java.util.zip.ZipEntry
@@ -112,7 +115,9 @@ data class ApkMetadata(
     val obbEntries: List<ObbAssetEntry> = emptyList(),
     val abiWarning: String? = null,
     val validationWarning: String? = null,
-    val stagedSourcePath: String? = null
+    val stagedSourcePath: String? = null,
+    val signingSubject: String? = null,
+    val signingSha256: String? = null
 ) {
     val isSplitPackage: Boolean get() = kind == PackageKind.XAPK && splitEntries.size > 1
     val hasObbFiles: Boolean get() = obbEntries.isNotEmpty()
@@ -450,6 +455,86 @@ class PackageInstallManager(private val context: Context) {
         if (current is PackageInstallState.NeedsInstallPermission && canRequestPackageInstalls()) {
             _state.value = PackageInstallState.Ready(current.item, current.metadata)
         }
+    }
+
+    /**
+     * Re-queries PackageManager to update installed status and version comparison after
+     * an install or uninstall completes externally.
+     */
+    fun refreshInstalledStatus(metadata: ApkMetadata): ApkMetadata {
+        if (metadata.packageName.isBlank() || metadata.packageName == "Unknown") return metadata
+        val installedInfo = getInstalledPackageInfo(appContext.packageManager, metadata.packageName)
+        val installedVerCode = installedInfo?.let { extractVersionCode(it) }
+        val installedVerName = installedInfo?.versionName
+        val conflict = PackageArchiveUtils.resolveVersionConflict(installedVerCode, metadata.versionCode)
+        val updated = metadata.copy(
+            isInstalled = installedInfo != null,
+            installedVersionName = installedVerName,
+            installedVersionCode = installedVerCode,
+            versionConflict = conflict
+        )
+        activeMetadata = updated
+        val current = _state.value
+        if (current is PackageInstallState.Ready && current.metadata.packageName == metadata.packageName) {
+            _state.value = current.copy(metadata = updated)
+        } else if (current is PackageInstallState.NeedsInstallPermission && current.metadata.packageName == metadata.packageName) {
+            _state.value = current.copy(metadata = updated)
+        }
+        return updated
+    }
+
+    fun isPackageLaunchable(packageName: String): Boolean {
+        if (packageName.isBlank() || packageName == "Unknown") return false
+        return runCatching {
+            appContext.packageManager.getLaunchIntentForPackage(packageName) != null
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Launches the installed application via its launcher Activity. Returns a descriptive
+     * failure if the package is not installed or has no launchable entry point.
+     */
+    fun launchInstalledApp(packageName: String): Result<Unit> {
+        if (packageName.isBlank() || packageName == "Unknown") {
+            return Result.failure(IllegalStateException("Package name is unavailable."))
+        }
+        val pm = appContext.packageManager
+        val installed = getInstalledPackageInfo(pm, packageName)
+        if (installed == null) {
+            return Result.failure(IllegalStateException("This app is not installed yet. Tap Install first."))
+        }
+        val launchIntent = runCatching { pm.getLaunchIntentForPackage(packageName) }.getOrNull()
+            ?: return Result.failure(
+                IllegalStateException("Installed, but this package has no launchable screen (for example, a background service, plugin, or system component).")
+            )
+        return runCatching {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            appContext.startActivity(launchIntent)
+        }
+    }
+
+    fun openAppInfoSettings(packageName: String): Boolean {
+        if (packageName.isBlank() || packageName == "Unknown") return false
+        return runCatching {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun launchUninstallIntent(packageName: String): Boolean {
+        if (packageName.isBlank() || packageName == "Unknown") return false
+        return runCatching {
+            val intent = Intent(Intent.ACTION_DELETE).apply {
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(intent)
+            true
+        }.getOrDefault(false)
     }
 
     /**
@@ -878,6 +963,8 @@ class PackageInstallManager(private val context: Context) {
             "Requires Android API $minSdk or newer (this device runs API ${Build.VERSION.SDK_INT})."
         } else null
 
+        val (certSubject, certSha256) = extractArchiveSigningInfo(pm, apkFile.absolutePath)
+
         return ApkMetadata(
             kind = PackageKind.APK,
             packageName = pkgName,
@@ -894,7 +981,9 @@ class PackageInstallManager(private val context: Context) {
             installedVersionCode = installedVerCode,
             versionConflict = conflict,
             validationWarning = warning,
-            stagedSourcePath = apkFile.absolutePath
+            stagedSourcePath = apkFile.absolutePath,
+            signingSubject = certSubject,
+            signingSha256 = certSha256
         )
     }
 
@@ -979,20 +1068,25 @@ class PackageInstallManager(private val context: Context) {
         var fallbackMinSdk: Int? = null
         var fallbackTargetSdk: Int? = null
         var fallbackIcon: ImageBitmap? = null
+        var fallbackCertSubject: String? = null
+        var fallbackCertSha256: String? = null
 
         val manifest = manifestResult
-        if (manifest == null || manifest.packageName.isNullOrBlank() || iconBytes == null) {
-            val baseEntry = sortedSplits.first()
-            val tempBase = File(installCacheDir, "probe_${UUID.randomUUID()}.apk")
-            try {
-                ZipFile(xapkFile).use { zip ->
-                    zip.getEntry(baseEntry.entryName)?.let { ze ->
-                        zip.getInputStream(ze).use { input ->
-                            FileOutputStream(tempBase).use { out -> input.copyTo(out, STREAM_BUFFER_SIZE) }
-                        }
+        val baseEntry = sortedSplits.first()
+        val tempBase = File(installCacheDir, "probe_${UUID.randomUUID()}.apk")
+        try {
+            ZipFile(xapkFile).use { zip ->
+                zip.getEntry(baseEntry.entryName)?.let { ze ->
+                    zip.getInputStream(ze).use { input ->
+                        FileOutputStream(tempBase).use { out -> input.copyTo(out, STREAM_BUFFER_SIZE) }
                     }
                 }
-                if (tempBase.exists() && tempBase.length() > 0L) {
+            }
+            if (tempBase.exists() && tempBase.length() > 0L) {
+                val (subj, sha) = extractArchiveSigningInfo(pm, tempBase.absolutePath)
+                fallbackCertSubject = subj
+                fallbackCertSha256 = sha
+                if (manifest == null || manifest.packageName.isNullOrBlank() || iconBytes == null) {
                     getArchivePackageInfo(pm, tempBase.absolutePath)?.let { info ->
                         fallbackPkg = info.packageName
                         fallbackVerName = info.versionName
@@ -1011,9 +1105,9 @@ class PackageInstallManager(private val context: Context) {
                         }
                     }
                 }
-            } finally {
-                runCatching { tempBase.delete() }
             }
+        } finally {
+            runCatching { tempBase.delete() }
         }
 
         val resolvedPkg = manifest?.packageName ?: fallbackPkg ?: "Unknown"
@@ -1066,7 +1160,9 @@ class PackageInstallManager(private val context: Context) {
             },
             abiWarning = abiWarn,
             validationWarning = validationWarn,
-            stagedSourcePath = xapkFile.absolutePath
+            stagedSourcePath = xapkFile.absolutePath,
+            signingSubject = fallbackCertSubject,
+            signingSha256 = fallbackCertSha256
         )
     }
 
@@ -1154,6 +1250,41 @@ class PackageInstallManager(private val context: Context) {
                 pm.getPackageArchiveInfo(path, 0)
             }
         }.getOrNull()
+    }
+
+    private fun extractArchiveSigningInfo(pm: PackageManager, path: String): Pair<String?, String?> {
+        return runCatching {
+            val sigBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val flags = PackageManager.GET_SIGNING_CERTIFICATES.toLong()
+                val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageArchiveInfo(path, PackageManager.PackageInfoFlags.of(flags))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageArchiveInfo(path, PackageManager.GET_SIGNING_CERTIFICATES)
+                }
+                val signingInfo = info?.signingInfo
+                val sigs = if (signingInfo != null && signingInfo.hasMultipleSigners()) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo?.signingCertificateHistory
+                }
+                sigs?.firstOrNull()?.toByteArray()
+            } else {
+                @Suppress("DEPRECATION")
+                val info = pm.getPackageArchiveInfo(path, PackageManager.GET_SIGNATURES)
+                @Suppress("DEPRECATION")
+                info?.signatures?.firstOrNull()?.toByteArray()
+            }
+            if (sigBytes == null || sigBytes.isEmpty()) return@runCatching null to null
+            val digest = MessageDigest.getInstance("SHA-256").digest(sigBytes)
+            val sha256Hex = digest.joinToString(":") { "%02X".format(it) }
+            val subject = runCatching {
+                val cf = CertificateFactory.getInstance("X.509")
+                val cert = cf.generateCertificate(sigBytes.inputStream()) as? X509Certificate
+                cert?.subjectX500Principal?.name
+            }.getOrNull()
+            subject to sha256Hex
+        }.getOrDefault(null to null)
     }
 
     private fun getInstalledPackageInfo(pm: PackageManager, packageName: String): PackageInfo? {

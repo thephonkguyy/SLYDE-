@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Folder
@@ -111,6 +112,7 @@ import androidx.media3.ui.PlayerView
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
+import com.example.data.installer.PackageInstallState
 import com.example.data.media.MediaDecoderModule
 import com.example.data.storage.FileSystemRepository
 import com.example.model.AppSettings
@@ -166,15 +168,26 @@ fun IncomingFileScreen(
     onSubmitPasscode: (CharArray) -> Unit,
     onOpenRecoveryFromUnlock: () -> Unit,
     onDismissRecoveryDialog: () -> Unit,
-    onSubmitRecoveryKey: (String) -> Unit
+    onSubmitRecoveryKey: (String) -> Unit,
+    apkInstallState: PackageInstallState = PackageInstallState.Idle,
+    onApkInstallClick: () -> Unit = {},
+    onApkNativeInstallClick: () -> Unit = {},
+    onApkRequestInstallPermission: () -> Unit = {},
+    onApkRetryInspectPackage: () -> Unit = {},
+    onApkOpenInstalledApp: (String?) -> Unit = {},
+    onApkOpenAppInfo: (String) -> Unit = {},
+    onApkUninstallApp: (String) -> Unit = {},
+    onApkShareRebuiltFile: ((File) -> Unit)? = null
 ) {
     val entry = state.activeEntry
+    var incomingApkEditMode by remember(entry?.item?.uri) { mutableStateOf(false) }
+    var incomingUniversalViewerActive by remember(entry?.item?.uri) { mutableStateOf(false) }
 
     BackHandler {
-        if (state.subPreviewEntry != null) {
-            onDismissSubPreview()
-        } else {
-            onClose()
+        when {
+            incomingUniversalViewerActive -> incomingUniversalViewerActive = false
+            state.subPreviewEntry != null -> onDismissSubPreview()
+            else -> onClose()
         }
     }
 
@@ -364,29 +377,66 @@ fun IncomingFileScreen(
                             )
                         }
                         else -> {
-                            IncomingContentRouter(
-                                entry = entry,
-                                settings = settings,
-                                fileSystemRepo = fileSystemRepo,
-                                localQuickRoots = localQuickRoots,
-                                onBack = {
-                                    if (state.subPreviewEntry != null) onDismissSubPreview() else onClose()
-                                },
-                                onOpenExternally = onOpenExternally,
-                                onShare = onShare,
-                                onPreviewArchiveEntry = onPreviewArchiveEntry,
-                                onExtractArchiveToLocalDir = onExtractArchiveToLocalDir,
-                                onPickArchiveSafDest = onPickArchiveSafDest
-                            )
+                            if (incomingUniversalViewerActive) {
+                                UniversalFileViewerScreen(
+                                    uri = entry.item.uri,
+                                    fileName = entry.item.name,
+                                    mimeType = entry.item.mimeType,
+                                    fileSizeBytes = entry.item.sizeBytes,
+                                    onBack = { incomingUniversalViewerActive = false },
+                                    onOpenExternal = onOpenExternally,
+                                    onShare = onShare
+                                )
+                            } else {
+                                IncomingContentRouter(
+                                    entry = entry,
+                                    settings = settings,
+                                    fileSystemRepo = fileSystemRepo,
+                                    localQuickRoots = localQuickRoots,
+                                    apkEditMode = incomingApkEditMode,
+                                    onApkEditModeChanged = { incomingApkEditMode = it },
+                                    onOpenUniversalViewer = { incomingUniversalViewerActive = true },
+                                    onBack = {
+                                        if (state.subPreviewEntry != null) onDismissSubPreview() else onClose()
+                                    },
+                                    onOpenExternally = onOpenExternally,
+                                    onShare = onShare,
+                                    onPreviewArchiveEntry = onPreviewArchiveEntry,
+                                    onExtractArchiveToLocalDir = onExtractArchiveToLocalDir,
+                                    onPickArchiveSafDest = onPickArchiveSafDest,
+                                    apkInstallState = apkInstallState,
+                                    onApkInstallClick = onApkInstallClick,
+                                    onApkNativeInstallClick = onApkNativeInstallClick,
+                                    onApkRequestInstallPermission = onApkRequestInstallPermission,
+                                    onApkRetryInspectPackage = onApkRetryInspectPackage,
+                                    onApkOpenInstalledApp = onApkOpenInstalledApp,
+                                    onApkOpenAppInfo = onApkOpenAppInfo,
+                                    onApkUninstallApp = onApkUninstallApp,
+                                    onApkShareRebuiltFile = onApkShareRebuiltFile
+                                )
+                            }
                         }
                     }
                 }
 
                 // Compact bottom quick actions bar
-                if (entry != null) {
+                if (entry != null && !incomingUniversalViewerActive) {
+                    val showEditAction = entry.isReadable && (
+                        entry.isApkPackage ||
+                            entry.detected.viewerKind == UniversalViewerKind.TEXT_CODE
+                        )
                     IncomingQuickActionsBar(
                         entry = entry,
                         isBusy = state.isSaving || state.isVaultBusy,
+                        showEditAction = showEditAction,
+                        isEditActive = entry.isApkPackage && incomingApkEditMode,
+                        onEdit = {
+                            if (entry.isApkPackage) {
+                                incomingApkEditMode = !incomingApkEditMode
+                            } else {
+                                incomingUniversalViewerActive = true
+                            }
+                        },
                         onOpenInSylde = onOpenInSylde,
                         onSave = onOpenSaveSheet,
                         onAddToVault = onRequestAddToVault,
@@ -406,7 +456,7 @@ fun IncomingFileScreen(
                 put("Detected Format", entry.detected.formatLabel)
             }
             if (entry.isApkPackage) {
-                put("Security Mode", "Read-only archive inspection (installation disabled)")
+                put("Security Mode", "Inspect & Edit copy (installation disabled)")
             }
         }
         FileInfoSheet(
@@ -600,12 +650,24 @@ private fun IncomingContentRouter(
     settings: AppSettings,
     fileSystemRepo: FileSystemRepository,
     localQuickRoots: List<Pair<String, File>>,
+    apkEditMode: Boolean,
+    onApkEditModeChanged: (Boolean) -> Unit,
+    onOpenUniversalViewer: () -> Unit,
     onBack: () -> Unit,
     onOpenExternally: () -> Unit,
     onShare: () -> Unit,
     onPreviewArchiveEntry: (FileItem, String) -> Unit,
     onExtractArchiveToLocalDir: (FileItem, File, Set<String>?) -> Unit,
-    onPickArchiveSafDest: (FileItem, Set<String>?) -> Unit
+    onPickArchiveSafDest: (FileItem, Set<String>?) -> Unit,
+    apkInstallState: PackageInstallState = PackageInstallState.Idle,
+    onApkInstallClick: () -> Unit = {},
+    onApkNativeInstallClick: () -> Unit = {},
+    onApkRequestInstallPermission: () -> Unit = {},
+    onApkRetryInspectPackage: () -> Unit = {},
+    onApkOpenInstalledApp: (String?) -> Unit = {},
+    onApkOpenAppInfo: (String) -> Unit = {},
+    onApkUninstallApp: (String) -> Unit = {},
+    onApkShareRebuiltFile: ((File) -> Unit)? = null
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         if (entry.detected.extensionMismatch) {
@@ -644,7 +706,7 @@ private fun IncomingContentRouter(
                 ) {
                     Icon(Icons.Outlined.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     Text(
-                        text = "APK Read-Only Package Inspection — installation is disabled for shared packages.",
+                        text = "Android Package Manager — install via system confirmation, inspect, or edit into a new copy.",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White
                     )
@@ -709,17 +771,41 @@ private fun IncomingContentRouter(
                     onShare = onShare,
                     showTopBar = false
                 )
-                UniversalViewerKind.ARCHIVE_BROWSEABLE -> ArchiveViewerScreen(
-                    item = entry.item,
-                    localQuickRoots = localQuickRoots,
-                    onBack = onBack,
-                    onPreviewEntry = onPreviewArchiveEntry,
-                    onExtractToLocalDir = onExtractArchiveToLocalDir,
-                    onPickSafDestination = onPickArchiveSafDest,
-                    onOpenExternal = onOpenExternally,
-                    onShare = onShare,
-                    showTopBar = false
-                )
+                UniversalViewerKind.ARCHIVE_BROWSEABLE -> {
+                    if (entry.isApkPackage) {
+                        ApkExplorerEditorScreen(
+                            item = entry.item,
+                            onBack = onBack,
+                            onPreviewEntry = onPreviewArchiveEntry,
+                            onOpenExternal = onOpenExternally,
+                            onShare = onShare,
+                            onShareRebuiltFile = onApkShareRebuiltFile,
+                            externalEditMode = apkEditMode,
+                            onEditModeChanged = onApkEditModeChanged,
+                            showTopChrome = false,
+                            installState = apkInstallState,
+                            onInstallClick = onApkInstallClick,
+                            onNativeInstallClick = onApkNativeInstallClick,
+                            onRequestInstallPermission = onApkRequestInstallPermission,
+                            onRetryInspectPackage = onApkRetryInspectPackage,
+                            onOpenInstalledApp = onApkOpenInstalledApp,
+                            onOpenAppInfo = onApkOpenAppInfo,
+                            onUninstallApp = onApkUninstallApp
+                        )
+                    } else {
+                        ArchiveViewerScreen(
+                            item = entry.item,
+                            localQuickRoots = localQuickRoots,
+                            onBack = onBack,
+                            onPreviewEntry = onPreviewArchiveEntry,
+                            onExtractToLocalDir = onExtractArchiveToLocalDir,
+                            onPickSafDestination = onPickArchiveSafDest,
+                            onOpenExternal = onOpenExternally,
+                            onShare = onShare,
+                            showTopBar = false
+                        )
+                    }
+                }
                 UniversalViewerKind.ARCHIVE_EXTERNAL_ONLY,
                 UniversalViewerKind.EXTERNAL_FALLBACK,
                 UniversalViewerKind.CORRUPT_OR_EMPTY -> UnsupportedFormatScreen(
@@ -728,7 +814,8 @@ private fun IncomingContentRouter(
                     onBack = onBack,
                     onOpenExternal = onOpenExternally,
                     onShare = onShare,
-                    showTopBar = false
+                    showTopBar = false,
+                    onInspectUniversal = onOpenUniversalViewer
                 )
             }
         }
@@ -909,6 +996,9 @@ private fun IncomingUnreadableView(
 private fun IncomingQuickActionsBar(
     entry: IncomingResolvedEntry,
     isBusy: Boolean,
+    showEditAction: Boolean = false,
+    isEditActive: Boolean = false,
+    onEdit: () -> Unit = {},
     onOpenInSylde: () -> Unit,
     onSave: () -> Unit,
     onAddToVault: () -> Unit,
@@ -933,6 +1023,15 @@ private fun IncomingQuickActionsBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (entry.isReadable) {
+                if (showEditAction) {
+                    QuickActionPill(
+                        icon = Icons.Outlined.Edit,
+                        label = if (isEditActive) "Inspect" else "Edit",
+                        tint = if (isEditActive) AccentSuccess else AccentWarning,
+                        testTag = "incoming_edit_button",
+                        onClick = onEdit
+                    )
+                }
                 QuickActionPill(
                     icon = Icons.Outlined.OpenInBrowser,
                     label = "Open in SLYDE",

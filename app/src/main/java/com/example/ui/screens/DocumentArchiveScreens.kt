@@ -64,6 +64,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -156,10 +157,9 @@ fun EpubReaderScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val subtitle = if (book != null) {
-                            val b = book!!
-                            "Ch ${chapterIndex + 1}/${b.chapters.size}" + (b.author?.let { " • $it" } ?: "")
-                        } else "EPUB Ebook"
+                        val subtitle = book?.let { b ->
+                            "Ch ${chapterIndex + 1}/${b.chapters.size.coerceAtLeast(1)}" + (b.author?.let { " • $it" } ?: "")
+                        } ?: "EPUB Ebook"
                         Text(subtitle, style = MaterialTheme.typography.labelSmall, color = themePreset.fg.copy(alpha = 0.72f))
                     }
                     if (book != null) {
@@ -179,6 +179,7 @@ fun EpubReaderScreen(
                 }
             }
 
+            val loadedBook = book
             when {
                 error != null -> EmptyStateView(
                     icon = Icons.Outlined.Description,
@@ -187,19 +188,28 @@ fun EpubReaderScreen(
                     actionLabel = "Open externally",
                     onActionClick = onOpenExternal
                 )
-                book == null -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                loadedBook == null -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
+                loadedBook.chapters.isEmpty() -> EmptyStateView(
+                    icon = Icons.Outlined.Description,
+                    title = "Empty EPUB",
+                    description = "No readable chapters were found in this EPUB archive.",
+                    actionLabel = "Open externally",
+                    onActionClick = onOpenExternal
+                )
                 else -> {
-                    val b = book!!
-                    val chapter = b.chapters.getOrNull(chapterIndex) ?: b.chapters.first()
-                    val progress = (chapterIndex + 1).toFloat() / b.chapters.size.coerceAtLeast(1).toFloat()
+                    val b = loadedBook
+                    val safeIndex = chapterIndex.coerceIn(0, b.chapters.lastIndex)
+                    val chapter = b.chapters[safeIndex]
+                    val progress = (safeIndex + 1).toFloat() / b.chapters.size.coerceAtLeast(1).toFloat()
                     LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp))
 
+                    val chapterScrollState = key(safeIndex) { rememberScrollState() }
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .verticalScroll(rememberScrollState(chapterIndex))
+                            .verticalScroll(chapterScrollState)
                             .padding(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -248,13 +258,14 @@ fun EpubReaderScreen(
         }
     }
 
-    if (showChaptersSheet && book != null) {
+    val tocBook = book
+    if (showChaptersSheet && tocBook != null) {
         ModalBottomSheet(onDismissRequest = { showChaptersSheet = false }) {
             Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                 Text("Table of Contents", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(modifier = Modifier.fillMaxWidth().height(340.dp)) {
-                    itemsIndexed(book!!.chapters) { idx, ch ->
+                    itemsIndexed(tocBook.chapters, key = { idx, ch -> "${idx}:${ch.id}" }) { idx, ch ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -363,6 +374,7 @@ fun OfficeDocumentScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
 
+            val loadedDoc = content
             when {
                 error != null -> EmptyStateView(
                     icon = Icons.Outlined.Description,
@@ -371,10 +383,10 @@ fun OfficeDocumentScreen(
                     actionLabel = "Open externally",
                     onActionClick = onOpenExternal
                 )
-                content == null -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                loadedDoc == null -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-                else -> when (val doc = content!!) {
+                else -> when (val doc = loadedDoc) {
                     is OfficeDocumentContent.WordDoc -> {
                         val docListState = rememberLazyListState()
                         Box(modifier = Modifier.fillMaxSize()) {
@@ -409,7 +421,17 @@ fun OfficeDocumentScreen(
                         }
                     }
                     is OfficeDocumentContent.SpreadsheetDoc -> {
-                        val sheet = doc.sheets.getOrNull(selectedSheetIndex) ?: doc.sheets.first()
+                        if (doc.sheets.isEmpty()) {
+                            EmptyStateView(
+                                icon = Icons.Outlined.Description,
+                                title = "Empty spreadsheet",
+                                description = "No readable sheets were found in this workbook.",
+                                actionLabel = "Open externally",
+                                onActionClick = onOpenExternal
+                            )
+                        } else {
+                        val safeSheetIdx = selectedSheetIndex.coerceIn(0, doc.sheets.lastIndex)
+                        val sheet = doc.sheets[safeSheetIdx]
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -459,6 +481,7 @@ fun OfficeDocumentScreen(
                                 contentPadding = PaddingValues(vertical = 12.dp),
                                 testTag = "sheet_list_scrollbar"
                             )
+                        }
                         }
                     }
                     is OfficeDocumentContent.PresentationDoc -> {
@@ -564,6 +587,7 @@ fun ArchiveViewerScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
 
+            val loadedArchive = inspectResult
             when {
                 error != null -> EmptyStateView(
                     icon = Icons.Outlined.FolderZip,
@@ -572,23 +596,23 @@ fun ArchiveViewerScreen(
                     actionLabel = "Open externally",
                     onActionClick = onOpenExternal
                 )
-                inspectResult == null -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                loadedArchive == null -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-                !inspectResult!!.kind.isBrowseable -> EmptyStateView(
+                !loadedArchive.kind.isBrowseable -> EmptyStateView(
                     icon = Icons.Outlined.FolderZip,
-                    title = "${inspectResult!!.kind.label} Archive",
-                    description = inspectResult!!.note ?: "Open externally with an archive manager.",
+                    title = "${loadedArchive.kind.label} Archive",
+                    description = loadedArchive.note ?: "Open externally with an archive manager.",
                     actionLabel = "Open externally",
                     onActionClick = onOpenExternal
                 )
-                inspectResult!!.entries.isEmpty() -> EmptyStateView(
+                loadedArchive.entries.isEmpty() -> EmptyStateView(
                     icon = Icons.Outlined.FolderZip,
                     title = "Empty archive",
                     description = "No entries were found inside this archive."
                 )
                 else -> {
-                    val entries = inspectResult!!.entries
+                    val entries = loadedArchive.entries
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -625,8 +649,8 @@ fun ArchiveViewerScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(entries, key = { "${it.name}:${it.sizeBytes}" }) { entry ->
-                                val itemKey = "${entry.name}:${entry.sizeBytes}"
+                            itemsIndexed(entries, key = { idx, it -> "${idx}:${it.name}:${it.sizeBytes}" }) { idx, entry ->
+                                val itemKey = "${idx}:${entry.name}:${entry.sizeBytes}"
                                 val isSelected = entry.name in selectedEntries
                                 GlassCard(
                                     modifier = Modifier.slydeListItemMotion(archiveListState, itemKey),
@@ -749,7 +773,8 @@ fun UnsupportedFormatScreen(
     onBack: () -> Unit,
     onOpenExternal: () -> Unit,
     onShare: () -> Unit,
-    showTopBar: Boolean = true
+    showTopBar: Boolean = true,
+    onInspectUniversal: (() -> Unit)? = null
 ) {
     BackHandler(onBack = onBack)
     AmbientBackdrop {
@@ -774,18 +799,41 @@ fun UnsupportedFormatScreen(
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
-            EmptyStateView(
-                icon = Icons.Outlined.ErrorOutline,
-                title = "${detected.formatLabel} Format",
-                description = buildString {
-                    append(detected.compatibilityNote ?: "This file cannot be decoded natively inside SLYDE.")
-                    if (detected.extensionMismatch) {
-                        append("\n\nDetected signature: ${detected.formatLabel} (${detected.detectedMimeType}), while filename extension is .${detected.declaredExtension}.")
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                EmptyStateView(
+                    icon = Icons.Outlined.ErrorOutline,
+                    title = "${detected.formatLabel} Format",
+                    description = buildString {
+                        append("File: ${item.name}\n")
+                        append("Extension: .${item.extension.ifBlank { "none" }} • Size: ${FileFormatUtils.formatBytes(item.sizeBytes)}\n")
+                        append("MIME: ${detected.detectedMimeType.ifBlank { item.mimeType }}\n\n")
+                        append(detected.compatibilityNote ?: "This format cannot be decoded natively. Inspect safely in Hex / Text Viewer or open externally.")
+                        if (detected.extensionMismatch) {
+                            append("\n\nDetected signature: ${detected.formatLabel}, while filename extension is .${detected.declaredExtension}.")
+                        }
+                    },
+                    actionLabel = if (onInspectUniversal != null) "Inspect in Universal Viewer" else "Open Externally",
+                    onActionClick = onInspectUniversal ?: onOpenExternal
+                )
+                if (onInspectUniversal != null) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onOpenExternal,
+                        modifier = Modifier.testTag("unsupported_open_external_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Open Externally")
                     }
-                },
-                actionLabel = "Open Externally",
-                onActionClick = onOpenExternal
-            )
+                }
+            }
         }
     }
 }

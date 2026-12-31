@@ -323,7 +323,7 @@ fun GalleryScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (selectedBucket != null) selectedBucket!! else "Media Gallery",
+                        text = selectedBucket ?: "Media Gallery",
                         style = MaterialTheme.typography.headlineLarge,
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,

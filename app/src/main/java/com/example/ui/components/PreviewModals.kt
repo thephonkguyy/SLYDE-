@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -113,6 +114,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -158,13 +160,20 @@ fun TextCodePreviewScreen(
             }
     }
 
-    val displayedText = remember(rawText, formattedMode, extLower) {
-        val raw = rawText ?: return@remember ""
-        when {
-            !formattedMode -> raw
-            extLower == "rtf" -> DocumentParsers.extractReadableRtf(raw)
-            extLower in setOf("html", "htm") -> DocumentParsers.extractReadableHtml(raw)
-            else -> raw
+    var displayedText by remember(item.uri, formattedMode, extLower) { mutableStateOf("") }
+    LaunchedEffect(rawText, formattedMode, extLower) {
+        val raw = rawText
+        if (raw == null) {
+            displayedText = ""
+            return@LaunchedEffect
+        }
+        displayedText = withContext(Dispatchers.Default) {
+            when {
+                !formattedMode -> raw
+                extLower == "rtf" -> DocumentParsers.extractReadableRtf(raw)
+                extLower in setOf("html", "htm") -> DocumentParsers.extractReadableHtml(raw)
+                else -> raw
+            }
         }
     }
 
@@ -416,8 +425,8 @@ fun ZipInspectorScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(entries.orEmpty(), key = { "${it.name}:${it.sizeBytes}" }) { entry ->
-                            val entryKey = "${entry.name}:${entry.sizeBytes}"
+                        itemsIndexed(entries.orEmpty(), key = { idx, it -> "${idx}:${it.name}:${it.sizeBytes}" }) { idx, entry ->
+                            val entryKey = "${idx}:${entry.name}:${entry.sizeBytes}"
                             GlassCard(
                                 cornerRadius = 14.dp,
                                 contentPadding = PaddingValues(12.dp),
@@ -485,48 +494,94 @@ fun PdfPreviewScreen(
     val renderMutex = remember(item.uri) { Mutex() }
     val scope = rememberCoroutineScope()
 
-    val rendererHolder = remember(item.uri) {
-        runCatching {
-            val pfd: ParcelFileDescriptor? = context.contentResolver.openFileDescriptor(item.uri, "r")
-            pfd?.let { PdfRenderer(it) to it }
-        }.getOrElse {
-            error = it.message ?: "Unable to open PDF"
-            null
+    var isOpening by remember(item.uri) { mutableStateOf(true) }
+    var rendererHolder by remember(item.uri) { mutableStateOf<Pair<PdfRenderer, ParcelFileDescriptor>?>(null) }
+    val isClosed = remember(item.uri) { AtomicBoolean(false) }
+
+    LaunchedEffect(item.uri) {
+        isOpening = true
+        error = null
+        val opened = withContext(Dispatchers.IO) {
+            runCatching {
+                val pfd: ParcelFileDescriptor = context.contentResolver.openFileDescriptor(item.uri, "r")
+                    ?: error("Unable to open PDF file descriptor")
+                try {
+                    PdfRenderer(pfd) to pfd
+                } catch (e: Throwable) {
+                    runCatching { pfd.close() }
+                    throw e
+                }
+            }
         }
+        if (isClosed.get()) {
+            opened.getOrNull()?.let { (r, p) ->
+                withContext(Dispatchers.IO) {
+                    runCatching { r.close() }
+                    runCatching { p.close() }
+                }
+            }
+            return@LaunchedEffect
+        }
+        opened.onSuccess { holder ->
+            rendererHolder = holder
+            pageCount = holder.first.pageCount
+            if (holder.first.pageCount <= 0) {
+                error = "This PDF document contains no pages."
+            }
+        }.onFailure { err ->
+            error = err.message ?: "Unable to open PDF"
+        }
+        isOpening = false
     }
 
-    DisposableEffect(rendererHolder) {
-        pageCount = rendererHolder?.first?.pageCount ?: 0
+    DisposableEffect(item.uri) {
         onDispose {
-            runCatching { rendererHolder?.first?.close() }
-            runCatching { rendererHolder?.second?.close() }
-            bitmap?.let { if (!it.isRecycled) it.recycle() }
+            isClosed.set(true)
+            val toClose = rendererHolder
+            rendererHolder = null
+            // Defer close under mutex on IO so any active render finishes before closing native PdfRenderer.
+            scope.launch(Dispatchers.IO) {
+                renderMutex.withLock {
+                    runCatching { toClose?.first?.close() }
+                    runCatching { toClose?.second?.close() }
+                }
+            }
+            // Clear references without calling recycle() synchronously while Compose may still draw a frame.
             bitmap = null
-            thumbnails.values.forEach { bmp -> if (!bmp.isRecycled) bmp.recycle() }
             thumbnails.clear()
         }
     }
 
     LaunchedEffect(rendererHolder, currentPage) {
         val renderer = rendererHolder?.first ?: return@LaunchedEffect
-        if (currentPage !in 0 until renderer.pageCount) return@LaunchedEffect
+        if (isClosed.get() || currentPage !in 0 until renderer.pageCount) return@LaunchedEffect
         scale = 1f
         offsetX = 0f
         offsetY = 0f
         val rendered = renderMutex.withLock {
             withContext(Dispatchers.IO) {
+                if (isClosed.get()) return@withContext null
                 runCatching {
                     val page = renderer.openPage(currentPage)
-                    val targetWidth = (page.width * 2).coerceIn(720, 1800)
-                    val targetHeight = (page.height * targetWidth / page.width.coerceAtLeast(1)).coerceIn(720, 2600)
-                    val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                    bmp.eraseColor(android.graphics.Color.WHITE)
-                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    page.close()
-                    bmp
+                    try {
+                        val safeW = page.width.coerceAtLeast(1)
+                        val targetWidth = (safeW * 2).coerceIn(720, 1600)
+                        val targetHeight = (page.height.toLong() * targetWidth / safeW).toInt().coerceIn(720, 2200)
+                        val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                        bmp.eraseColor(android.graphics.Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bmp
+                    } finally {
+                        runCatching { page.close() }
+                    }
+                }.onFailure { err ->
+                    if (err is OutOfMemoryError) {
+                        android.util.Log.e("PdfPreviewScreen", "OOM rendering PDF page $currentPage", err)
+                    }
                 }.getOrNull()
             }
         }
+        if (isClosed.get()) return@LaunchedEffect
         if (rendered != null) bitmap = rendered
         else error = "Could not render PDF page ${currentPage + 1}"
     }
@@ -534,25 +589,30 @@ fun PdfPreviewScreen(
     // Generate lightweight page thumbnails asynchronously only after first page renders
     LaunchedEffect(rendererHolder, pageCount, showThumbnails, bitmap != null) {
         val renderer = rendererHolder?.first ?: return@LaunchedEffect
-        if (!showThumbnails || pageCount <= 1 || bitmap == null) return@LaunchedEffect
+        if (isClosed.get() || !showThumbnails || pageCount <= 1 || bitmap == null) return@LaunchedEffect
         val maxThumbs = minOf(pageCount, 30)
         for (idx in 0 until maxThumbs) {
+            if (isClosed.get()) break
             if (thumbnails.containsKey(idx)) continue
             val thumb = renderMutex.withLock {
                 withContext(Dispatchers.IO) {
+                    if (isClosed.get()) return@withContext null
                     runCatching {
                         val page = renderer.openPage(idx)
-                        val w = 110
-                        val h = (page.height * w / page.width.coerceAtLeast(1)).coerceIn(80, 180)
-                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                        bmp.eraseColor(android.graphics.Color.WHITE)
-                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        page.close()
-                        bmp
+                        try {
+                            val w = 110
+                            val h = (page.height * w / page.width.coerceAtLeast(1)).coerceIn(80, 180)
+                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            bmp.eraseColor(android.graphics.Color.WHITE)
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            bmp
+                        } finally {
+                            runCatching { page.close() }
+                        }
                     }.getOrNull()
                 }
             }
-            if (thumb != null) thumbnails[idx] = thumb
+            if (!isClosed.get() && thumb != null) thumbnails[idx] = thumb
         }
     }
 
@@ -616,26 +676,34 @@ fun PdfPreviewScreen(
                                 TextButton(onClick = {
                                     val renderer = rendererHolder?.first ?: return@TextButton
                                     val q = pdfSearchQuery.trim()
-                                    if (q.isEmpty()) return@TextButton
+                                    if (q.isEmpty() || isClosed.get()) return@TextButton
                                     scope.launch {
                                         val foundPage = renderMutex.withLock {
                                             withContext(Dispatchers.IO) {
+                                                if (isClosed.get()) return@withContext null
                                                 var matchPage: Int? = null
-                                                for (pIdx in 0 until renderer.pageCount) {
-                                                    val p = renderer.openPage(pIdx)
-                                                    val res = runCatching {
-                                                        val m = p.javaClass.getMethod("searchText", String::class.java)
-                                                        (m.invoke(p, q) as? List<*>)?.isNotEmpty() == true
-                                                    }.getOrDefault(false)
-                                                    p.close()
-                                                    if (res) {
-                                                        matchPage = pIdx
-                                                        break
+                                                runCatching {
+                                                    for (pIdx in 0 until renderer.pageCount) {
+                                                        if (isClosed.get()) break
+                                                        val p = renderer.openPage(pIdx)
+                                                        val res = try {
+                                                            runCatching {
+                                                                val m = p.javaClass.getMethod("searchText", String::class.java)
+                                                                (m.invoke(p, q) as? List<*>)?.isNotEmpty() == true
+                                                            }.getOrDefault(false)
+                                                        } finally {
+                                                            runCatching { p.close() }
+                                                        }
+                                                        if (res) {
+                                                            matchPage = pIdx
+                                                            break
+                                                        }
                                                     }
                                                 }
                                                 matchPage
                                             }
                                         }
+                                        if (isClosed.get()) return@launch
                                         if (foundPage != null) {
                                             currentPage = foundPage
                                             pdfSearchStatus = "Found \"$q\" on page ${foundPage + 1}"
@@ -662,7 +730,11 @@ fun PdfPreviewScreen(
                 }
             }
 
+            val currentPdfBitmap = bitmap
             when {
+                isOpening -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
                 error != null || rendererHolder == null -> EmptyStateView(
                     icon = Icons.Outlined.InsertDriveFile,
                     title = "Cannot preview PDF",
@@ -670,7 +742,7 @@ fun PdfPreviewScreen(
                     actionLabel = "Open externally",
                     onActionClick = onOpenExternal
                 )
-                bitmap == null -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                currentPdfBitmap == null -> Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
                 else -> {
@@ -694,7 +766,7 @@ fun PdfPreviewScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Image(
-                            bitmap = bitmap!!.asImageBitmap(),
+                            bitmap = currentPdfBitmap.asImageBitmap(),
                             contentDescription = "PDF Page ${currentPage + 1}",
                             contentScale = if (fitWidthMode) ContentScale.FillWidth else ContentScale.Fit,
                             modifier = Modifier
@@ -787,25 +859,30 @@ fun AudioPlayerSheet(
     onShare: () -> Unit
 ) {
     val context = LocalContext.current
+    var errorMsg by remember(item.uri) { mutableStateOf<String?>(null) }
     val player = remember(item.uri) {
-        MediaDecoderModule.createAudioPlayer(context).apply {
-            setMediaItem(MediaItem.fromUri(item.uri))
-            prepare()
-            playWhenReady = true
-        }
+        runCatching {
+            MediaDecoderModule.createAudioPlayer(context).apply {
+                setMediaItem(MediaItem.fromUri(item.uri))
+                prepare()
+                playWhenReady = true
+            }
+        }.onFailure { err ->
+            errorMsg = err.localizedMessage ?: "Audio player could not be initialized."
+        }.getOrNull()
     }
-    var isPlaying by remember(item.uri) { mutableStateOf(true) }
+    var isPlaying by remember(item.uri) { mutableStateOf(player != null) }
     var positionMs by remember(item.uri) { mutableLongStateOf(0L) }
     var durationMs by remember(item.uri) { mutableLongStateOf(item.durationMillis.coerceAtLeast(1L)) }
-    var errorMsg by remember(item.uri) { mutableStateOf<String?>(null) }
 
     DisposableEffect(player) {
+        val activePlayer = player ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (player.duration > 0L) durationMs = player.duration
+                if (activePlayer.duration > 0L) durationMs = activePlayer.duration
                 if (playbackState == Player.STATE_ENDED) isPlaying = false
             }
             override fun onPlayerError(error: PlaybackException) {
@@ -813,20 +890,21 @@ fun AudioPlayerSheet(
                 errorMsg = error.localizedMessage ?: "Audio format not supported by device decoder."
             }
         }
-        player.addListener(listener)
+        activePlayer.addListener(listener)
         onDispose {
-            player.removeListener(listener)
-            player.release()
+            runCatching { activePlayer.removeListener(listener) }
+            runCatching { activePlayer.release() }
         }
     }
 
     LaunchedEffect(player, isPlaying, errorMsg) {
-        positionMs = player.currentPosition.coerceAtLeast(0L)
-        if (player.duration > 0L) durationMs = player.duration
+        val activePlayer = player ?: return@LaunchedEffect
+        positionMs = activePlayer.currentPosition.coerceAtLeast(0L)
+        if (activePlayer.duration > 0L) durationMs = activePlayer.duration
         while (isPlaying && errorMsg == null) {
             delay(250L)
-            positionMs = player.currentPosition.coerceAtLeast(0L)
-            if (player.duration > 0L) durationMs = player.duration
+            positionMs = activePlayer.currentPosition.coerceAtLeast(0L)
+            if (activePlayer.duration > 0L) durationMs = activePlayer.duration
         }
     }
 
@@ -879,10 +957,11 @@ fun AudioPlayerSheet(
             Spacer(modifier = Modifier.height(18.dp))
             Slider(
                 value = (positionMs.toFloat() / durationMs.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f),
+                enabled = player != null,
                 onValueChange = { frac ->
                     val target = (frac * durationMs).toLong()
                     positionMs = target
-                    player.seekTo(target)
+                    player?.seekTo(target)
                 },
                 modifier = Modifier.fillMaxWidth()
             )
@@ -899,7 +978,11 @@ fun AudioPlayerSheet(
                     Icon(Icons.Outlined.Share, contentDescription = "Share audio")
                 }
                 Surface(
-                    onClick = { if (player.isPlaying) player.pause() else player.play() },
+                    onClick = {
+                        val active = player ?: return@Surface
+                        if (active.isPlaying) active.pause() else active.play()
+                    },
+                    enabled = player != null,
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(58.dp)
