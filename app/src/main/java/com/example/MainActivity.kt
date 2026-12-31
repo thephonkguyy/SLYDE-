@@ -1584,7 +1584,8 @@ private fun SlydeFixRoot(
 
                 composable(Routes.APP_MANAGER) {
                     AppManagerScreen(
-                        onBack = { SlydeNavigator.navigateBackSafely(navController) }
+                        onBack = { SlydeNavigator.navigateBackSafely(navController) },
+                        onEditApplication = { workingFile -> viewModel.openRebuiltApkFile(workingFile) }
                     )
                 }
 

@@ -388,28 +388,31 @@ object ApkEditorEngine {
                 if (!isSafeArchiveEntryPath(clean)) error("Unsafe added file path blocked: $rawName")
             }
 
+            val isXapkBundle = originalFileName.lowercase(Locale.ROOT).endsWith(".xapk")
+            val shouldSignV1 = signOutput && !isXapkBundle
+            val outExt = if (isXapkBundle) "xapk" else "apk"
             val baseName = originalFileName
                 .substringBeforeLast('.')
                 .replace(Regex("[^a-zA-Z0-9._-]"), "_")
                 .ifBlank { "app" }
             val stamp = System.currentTimeMillis()
-            val unsignedTempFile = if (signOutput) {
-                File(outputDir, ".${baseName}_unsigned_$stamp.tmp.apk")
+            val unsignedTempFile = if (shouldSignV1) {
+                File(outputDir, ".${baseName}_unsigned_$stamp.tmp.$outExt")
             } else {
-                File(outputDir, "${baseName}_rebuilt_$stamp.apk")
+                File(outputDir, "${baseName}_rebuilt_$stamp.$outExt")
             }
-            val destFile = if (signOutput) {
-                File(outputDir, "${baseName}_rebuilt_signed_$stamp.apk")
+            val destFile = if (shouldSignV1) {
+                File(outputDir, "${baseName}_rebuilt_signed_$stamp.$outExt")
             } else {
                 unsignedTempFile
             }
             val sourceCanonical = runCatching { sourceFile.canonicalPath }.getOrNull()
             val destCanonical = runCatching { destFile.canonicalPath }.getOrNull()
             if (sourceCanonical != null && sourceCanonical == destCanonical) {
-                error("Refusing to overwrite original APK file.")
+                error("Refusing to overwrite original package file.")
             }
 
-            val stripOldSignatures = plan.hasChanges
+            val stripOldSignatures = plan.hasChanges && !isXapkBundle
             val writtenNames = HashSet<String>()
             var strippedSigCount = 0
             var writtenEntries = 0
@@ -442,7 +445,7 @@ object ApkEditorEngine {
                                 continue
                             }
 
-                            val progressScale = if (signOutput) 0.55f else 0.96f
+                            val progressScale = if (shouldSignV1) 0.55f else 0.96f
                             onProgress((processed / total).coerceIn(0f, progressScale), targetName)
 
                             if (srcEntry.isDirectory) {
@@ -542,7 +545,7 @@ object ApkEditorEngine {
                 }
             } catch (e: Throwable) {
                 runCatching { unsignedTempFile.delete() }
-                if (signOutput) runCatching { destFile.delete() }
+                if (shouldSignV1) runCatching { destFile.delete() }
                 throw e
             }
 
@@ -550,7 +553,7 @@ object ApkEditorEngine {
             var isActuallySigned = false
             var signFailureNote: String? = null
 
-            if (signOutput) {
+            if (shouldSignV1) {
                 onProgress(0.60f, "Signing APK (v1 JAR)...")
                 val signRes = ApkV1Signer.signZipV1(unsignedTempFile, destFile) { p, label ->
                     onProgress(0.60f + p * 0.35f, label)
@@ -596,17 +599,22 @@ object ApkEditorEngine {
 
             onProgress(1f, "Verified $verifiedCount entries")
             val note = buildString {
-                append("Rebuilt to a new APK file ($verifiedCount entries). Original APK was not modified.")
-                if (stripOldSignatures && strippedSigCount > 0) {
-                    append(" Removed $strippedSigCount invalidated signature file(s).")
-                }
-                when {
-                    isActuallySigned -> {
-                        append(" Re-signed with local self-signed $signedScheme (SHA-256 / RSA-2048).")
-                        append(" Note: Android 11+ (targetSdk 30+) requires v2/v3 signing (apksigner) for installation.")
+                if (isXapkBundle) {
+                    append("Rebuilt split-APK bundle ($verifiedCount entries). Original installed app was not modified. ")
+                    append("Note: Modifying any inner APK invalidates its original signature; all base and split APKs must share matching v2/v3 signatures to install on Android 11+.")
+                } else {
+                    append("Rebuilt to a new APK file ($verifiedCount entries). Original APK was not modified.")
+                    if (stripOldSignatures && strippedSigCount > 0) {
+                        append(" Removed $strippedSigCount invalidated signature file(s).")
                     }
-                    signFailureNote != null -> append(" $signFailureNote")
-                    else -> append(" This output is UNSIGNED — sign it with apksigner (APK Signature Scheme v2/v3) before installing on Android.")
+                    when {
+                        isActuallySigned -> {
+                            append(" Re-signed with local self-signed $signedScheme (SHA-256 / RSA-2048).")
+                            append(" Note: Android 11+ (targetSdk 30+) requires v2/v3 signing (apksigner) for installation.")
+                        }
+                        signFailureNote != null -> append(" $signFailureNote")
+                        else -> append(" This output is UNSIGNED — sign it with apksigner (APK Signature Scheme v2/v3) before installing on Android.")
+                    }
                 }
             }
 

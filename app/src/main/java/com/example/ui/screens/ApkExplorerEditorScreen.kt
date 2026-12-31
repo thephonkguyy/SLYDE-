@@ -152,6 +152,7 @@ fun ApkExplorerEditorScreen(
 
     var snapshot by remember(item.uri) { mutableStateOf<ApkInspectSnapshot?>(null) }
     var error by remember(item.uri) { mutableStateOf<String?>(null) }
+    val isXapkBundle = remember(item.name) { item.name.lowercase(Locale.ROOT).endsWith(".xapk") }
     var localEditMode by remember(item.uri) { mutableStateOf(initialEditMode) }
     val isEditMode = externalEditMode ?: localEditMode
     val setEditMode: (Boolean) -> Unit = { next ->
@@ -978,18 +979,27 @@ fun ApkExplorerEditorScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Re-sign with local APK v1 (JAR) key",
+                                        text = if (isXapkBundle) {
+                                            "Outer XAPK bundle (inner APKs keep own signatures)"
+                                        } else {
+                                            "Re-sign with local APK v1 (JAR) key"
+                                        },
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = "RSA-2048 / SHA-256 self-signed META-INF",
+                                        text = if (isXapkBundle) {
+                                            "Open individual split APKs via menu to edit & sign them"
+                                        } else {
+                                            "RSA-2048 / SHA-256 self-signed META-INF"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 Switch(
-                                    checked = signWithV1Key,
+                                    checked = signWithV1Key && !isXapkBundle,
+                                    enabled = !isXapkBundle,
                                     onCheckedChange = { signWithV1Key = it }
                                 )
                             }
@@ -1031,7 +1041,7 @@ fun ApkExplorerEditorScreen(
                                                 outputDir = outDir,
                                                 originalFileName = item.name,
                                                 plan = editPlan,
-                                                signOutput = signWithV1Key,
+                                                signOutput = signWithV1Key && !isXapkBundle,
                                                 onProgress = { p, label ->
                                                     rebuildProgress = p
                                                     rebuildStage = label
@@ -1041,8 +1051,11 @@ fun ApkExplorerEditorScreen(
                                             res.onSuccess { built ->
                                                 lastRebuildResult = built
                                                 snackbarHostState.showSnackbar(
-                                                    if (built.isSigned) "Saved signed APK: ${built.outputFile.name}"
-                                                    else "Saved rebuilt APK (unsigned): ${built.outputFile.name}"
+                                                    when {
+                                                        isXapkBundle -> "Saved split bundle: ${built.outputFile.name}"
+                                                        built.isSigned -> "Saved signed APK: ${built.outputFile.name}"
+                                                        else -> "Saved rebuilt APK (unsigned): ${built.outputFile.name}"
+                                                    }
                                                 )
                                             }.onFailure { err ->
                                                 Log.e("ApkExplorerEditor", "APK rebuild failed", err)
@@ -1058,7 +1071,12 @@ fun ApkExplorerEditorScreen(
                                     Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        if (isRebuilding) "Rebuilding..." else if (signWithV1Key) "Rebuild & Sign" else "Save New APK",
+                                        when {
+                                            isRebuilding -> "Rebuilding..."
+                                            isXapkBundle -> "Save New XAPK"
+                                            signWithV1Key -> "Rebuild & Sign"
+                                            else -> "Save New APK"
+                                        },
                                         maxLines = 1
                                     )
                                 }
@@ -1137,6 +1155,29 @@ fun ApkExplorerEditorScreen(
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
                 if (!entry.isDirectory && !isDeleted) {
+                    if (isXapkBundle && entry.name.lowercase(Locale.ROOT).endsWith(".apk") && onOpenRebuiltFile != null) {
+                        ListItem(
+                            headlineContent = { Text("Inspect / Edit Split APK") },
+                            supportingContent = { Text("Extract a safe working copy and open in APK Editor") },
+                            leadingContent = { Icon(Icons.Outlined.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                            modifier = Modifier.clickable {
+                                actionMenuEntry = null
+                                val src = snapshot?.stagedSourceFile
+                                if (src != null) {
+                                    scope.launch {
+                                        val workDir = File(context.cacheDir, "app_editor_workspace").apply { mkdirs() }
+                                        ApkEditorEngine.extractSingleEntryToDir(src, entry.name, workDir)
+                                            .onSuccess { extracted ->
+                                                onOpenRebuiltFile(extracted)
+                                            }
+                                            .onFailure { err ->
+                                                snackbarHostState.showSnackbar(err.message ?: "Could not open split APK")
+                                            }
+                                    }
+                                }
+                            }
+                        )
+                    }
                     ListItem(
                         headlineContent = { Text("Preview") },
                         leadingContent = { Icon(Icons.Outlined.Visibility, contentDescription = null) },

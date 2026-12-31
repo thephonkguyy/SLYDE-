@@ -39,6 +39,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.graphics.drawable.toBitmap
+import com.example.data.installer.InstalledAppApkPreparer
+import com.example.data.installer.PreparedAppPackage
 import com.example.model.FileFormatUtils
 import com.example.ui.components.AmbientBackdrop
 import com.example.ui.components.GlassCard
@@ -76,7 +78,8 @@ enum class AppFilter(val label: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppManagerScreen(
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onEditApplication: (File) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -89,6 +92,7 @@ fun AppManagerScreen(
     var searchQuery by remember { mutableStateOf("") }
     var filterType by remember { mutableStateOf<AppFilter>(AppFilter.USER) }
     var selectedApp by remember { mutableStateOf<InstalledAppItem?>(null) }
+    var preparingStatus by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -332,6 +336,30 @@ fun AppManagerScreen(
                         context.startActivity(intent)
                     }
                 },
+                onEditApplication = {
+                    selectedApp = null
+                    preparingStatus = "Preparing working copy of ${currentApp.appName}…"
+                    scope.launch {
+                        val result = InstalledAppApkPreparer.prepareWorkingCopy(
+                            context = context,
+                            packageName = currentApp.packageName,
+                            onProgress = { msg -> preparingStatus = msg }
+                        )
+                        preparingStatus = null
+                        result.onSuccess { prepared ->
+                            if (prepared is PreparedAppPackage.SplitXapkBundle) {
+                                snackbarHostState.showSnackbar(
+                                    "Opened split-APK bundle (${prepared.splitCount} APKs). Original app untouched."
+                                )
+                            }
+                            onEditApplication(prepared.workingFile)
+                        }.onFailure { err ->
+                            snackbarHostState.showSnackbar(
+                                err.message ?: "Unable to prepare APK working copy for ${currentApp.appName}."
+                            )
+                        }
+                    }
+                },
                 onExportApk = {
                     selectedApp = null
                     scope.launch(Dispatchers.IO) {
@@ -358,6 +386,23 @@ fun AppManagerScreen(
                 }
             )
         }
+    }
+
+    preparingStatus?.let { statusMessage ->
+        AlertDialog(
+            onDismissRequest = {},
+            confirmButton = {},
+            title = { Text("Preparing APK Editor") },
+            text = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                    Text(statusMessage, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        )
     }
 }
 
@@ -438,13 +483,14 @@ private fun AppCard(
 }
 
 @Composable
-private fun AppActionSheetContent(
+internal fun AppActionSheetContent(
     app: InstalledAppItem,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
     onSettings: () -> Unit,
     onUninstall: () -> Unit,
-    onExportApk: () -> Unit
+    onExportApk: () -> Unit,
+    onEditApplication: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -492,6 +538,12 @@ private fun AppActionSheetContent(
             label = "Export APK File",
             onClick = onExportApk
         )
+        ActionSheetButton(
+            imageVector = Icons.Outlined.Edit,
+            label = "Edit Application",
+            onClick = onEditApplication,
+            modifier = Modifier.testTag("action_edit_application")
+        )
         if (!app.isSystemApp) {
             ActionSheetButton(
                 imageVector = Icons.Outlined.Delete,
@@ -510,13 +562,14 @@ private fun ActionSheetButton(
     imageVector: ImageVector,
     label: String,
     tint: Color = MaterialTheme.colorScheme.onSurface,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         color = Color.White.copy(alpha = 0.06f),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
