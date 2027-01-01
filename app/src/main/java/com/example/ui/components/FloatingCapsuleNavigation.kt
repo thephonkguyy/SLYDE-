@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -135,12 +136,13 @@ import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-// Compact, minimal floating pill dimensions (all interactive targets strictly >= 48.dp)
-private val CAPSULE_HEIGHT = 56.dp
-private val CAPSULE_CORNER = 28.dp
-private val CAPSULE_INNER_PADDING = 3.dp
-private val SWIPE_CLEAR_SIZE = 54.dp
-private val MAX_INDICATOR_WIDTH = 68.dp
+// Substantial, balanced floating pill dimensions (all interactive targets strictly >= 48.dp)
+private val CAPSULE_HEIGHT = 66.dp
+private val CAPSULE_CORNER = 33.dp
+private val CAPSULE_INNER_PADDING = 4.dp
+private val SWIPE_CLEAR_SIZE = 64.dp
+private val MAX_INDICATOR_WIDTH = 78.dp
+private val NAV_CAPSULE_SWIPE_GAP = 12.dp
 
 // Calm, controlled settle curve for subtle optical transitions
 private val LiquidGlassEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
@@ -1645,7 +1647,7 @@ fun FloatingCapsuleNavigationBar(
     val isCompressedInteractive = morphController?.isCompressedInteractive == true
     val morphConfig = morphController?.config ?: remember { LiquidMorphConfig() }
     val morphArcHeightPx = with(density) { morphConfig.arcHeightDp.dp.toPx() }
-    val navGapPx = with(density) { 10.dp.toPx() }
+    val navGapPx = with(density) { NAV_CAPSULE_SWIPE_GAP.toPx() }
     val swipeSizePx = with(density) { SWIPE_CLEAR_SIZE.toPx() }
     val capsuleHeightPx = with(density) { CAPSULE_HEIGHT.toPx() }
     val swipeRadiusPx = swipeSizePx * 0.5f
@@ -2038,16 +2040,16 @@ fun FloatingCapsuleNavigationBar(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(
-                WindowInsets.navigationBars.union(
-                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
-                )
+                WindowInsets.navigationBars
+                    .union(WindowInsets.systemGestures.only(WindowInsetsSides.Bottom))
+                    .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             )
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 18.dp),
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .widthIn(max = 520.dp)
+                .widthIn(max = 560.dp)
                 .fillMaxWidth()
                 .onGloballyPositioned { coords ->
                     val pos = coords.positionInRoot()
@@ -2093,7 +2095,7 @@ fun FloatingCapsuleNavigationBar(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(NAV_CAPSULE_SWIPE_GAP),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Compact Floating Liquid Glass Pill Navigation Bar (quiet foundation behind the centerpiece lens disc)
@@ -2851,7 +2853,7 @@ fun FloatingCapsuleNavigationBar(
                                         contentDescription = null,
                                         tint = itemTint,
                                         modifier = Modifier
-                                            .size(20.dp)
+                                            .size(22.dp)
                                             .graphicsLayer {
                                                 val mp = morphProgressProvider()
                                                 if (effectiveLiquidMotion && mp <= 0.001f) {
@@ -2892,7 +2894,7 @@ fun FloatingCapsuleNavigationBar(
                                         Text(
                                             text = tab.label,
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 10.sp,
+                                                fontSize = 10.5.sp,
                                                 lineHeight = 12.sp,
                                                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
                                             ),
@@ -3222,7 +3224,7 @@ private fun SwipeClearActionButton(
                 primaryColor
             },
             modifier = Modifier
-                .size(22.dp)
+                .size(25.dp)
                 .graphicsLayer {
                     val iconMag = if (liquidGlassEnabled) 1f + 0.10f * pressProgress else 1f
                     scaleX = iconMag

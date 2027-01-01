@@ -310,7 +310,7 @@ fun FileThumbnail(
                     val isVaultTmp = item.path?.contains("sylde_vault_tmp") == true ||
                         item.uri.toString().contains("sylde_vault_tmp")
                     if (!isVaultTmp && item.category == FileCategory.IMAGE) {
-                        memoryCacheKey("thumb_${item.stableKey}")
+                        memoryCacheKey("thumb_${item.stableKey}_${sizePx}")
                     }
                     if (item.category == FileCategory.VIDEO) {
                         videoFrameMillis(1000L)

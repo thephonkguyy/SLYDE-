@@ -102,7 +102,7 @@ class LiquidGlassToggleAndModesTest {
         val density = composeTestRule.density
         val capsuleBounds = composeTestRule.onNodeWithTag("floating_nav_capsule")
             .fetchSemanticsNode().boundsInRoot
-        assertEquals(56f, with(density) { capsuleBounds.height.toDp().value }, 1.0f)
+        assertEquals(66f, with(density) { capsuleBounds.height.toDp().value }, 1.0f)
 
         composeTestRule.onNodeWithTag("nav_selection_indicator").assertIsDisplayed()
         composeTestRule.onNodeWithTag("nav_home").assertIsSelected()

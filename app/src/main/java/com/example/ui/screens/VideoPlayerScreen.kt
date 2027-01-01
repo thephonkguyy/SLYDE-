@@ -82,6 +82,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -132,7 +134,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -317,6 +321,7 @@ fun VideoPlayerScreen(
     val context = LocalContext.current
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
     val motion = LocalSlydeMotion.current
     val animationsEnabled = motion.effectiveAnimationsEnabled
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -363,6 +368,15 @@ fun VideoPlayerScreen(
     var showAudioTrackDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
 
+    val speedGestureDensity = LocalDensity.current
+    val speedGestureMachine = remember(speedGestureDensity) {
+        PlaybackSpeedGestureStateMachine(
+            lockThresholdPx = with(speedGestureDensity) { 42.dp.toPx() },
+            unlockThresholdPx = with(speedGestureDensity) { 36.dp.toPx() },
+            directionalRatio = 1.15f
+        )
+    }
+    var speedGestureState by remember { mutableStateOf(SpeedGestureState.IDLE) }
     var is2xTemporaryActive by remember { mutableStateOf(false) }
     var is2xLockedActive by remember { mutableStateOf(false) }
     var speedBefore2x by remember { mutableFloatStateOf(1.0f) }
@@ -816,35 +830,49 @@ fun VideoPlayerScreen(
         }
     }
 
-    fun activate2x() {
-        if (!is2xLockedActive && !is2xTemporaryActive) {
-            speedBefore2x = playbackSpeed
-        }
-        playbackSpeed = 2.0f
-        exoPlayer.playbackParameters = PlaybackParameters(2.0f)
-        is2xTemporaryActive = true
-    }
-
-    fun lock2x() {
-        is2xLockedActive = true
-        is2xTemporaryActive = false
-        playbackSpeed = 2.0f
-        exoPlayer.playbackParameters = PlaybackParameters(2.0f)
-    }
-
-    fun release2x() {
-        if (is2xTemporaryActive && !is2xLockedActive) {
-            is2xTemporaryActive = false
-            playbackSpeed = speedBefore2x
-            exoPlayer.playbackParameters = PlaybackParameters(speedBefore2x)
+    fun applySpeedGestureEffect(effect: SpeedGestureEffect) {
+        speedGestureState = speedGestureMachine.state
+        when (effect) {
+            SpeedGestureEffect.None -> Unit
+            is SpeedGestureEffect.Activate2x -> {
+                if (!is2xLockedActive && !is2xTemporaryActive) {
+                    speedBefore2x = playbackSpeed
+                }
+                playbackSpeed = 2.0f
+                exoPlayer.playbackParameters = PlaybackParameters(2.0f)
+                is2xTemporaryActive = true
+                is2xLockedActive = false
+                if (effect.haptic && settings.hapticFeedbackEnabled) {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+            }
+            is SpeedGestureEffect.Lock2x -> {
+                is2xLockedActive = true
+                is2xTemporaryActive = false
+                playbackSpeed = 2.0f
+                exoPlayer.playbackParameters = PlaybackParameters(2.0f)
+                if (effect.haptic && settings.hapticFeedbackEnabled) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+            }
+            is SpeedGestureEffect.EnteringUnlock -> {
+                is2xLockedActive = false
+                is2xTemporaryActive = true
+                if (effect.haptic && settings.hapticFeedbackEnabled) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+            }
+            SpeedGestureEffect.RestoreNormal -> {
+                is2xLockedActive = false
+                is2xTemporaryActive = false
+                playbackSpeed = speedBefore2x
+                exoPlayer.playbackParameters = PlaybackParameters(speedBefore2x)
+            }
         }
     }
 
     fun unlock2x() {
-        is2xLockedActive = false
-        is2xTemporaryActive = false
-        playbackSpeed = speedBefore2x
-        exoPlayer.playbackParameters = PlaybackParameters(speedBefore2x)
+        applySpeedGestureEffect(speedGestureMachine.manualUnlock())
     }
 
     // Lifecycle & PiP awareness
@@ -852,8 +880,11 @@ fun VideoPlayerScreen(
         val observer = LifecycleEventObserver { _, event ->
             val pipNow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && (activity?.isInPictureInPictureMode == true)
             isInPipMode = pipNow
-            if (event == Lifecycle.Event.ON_STOP && !pipNow && !allowBackgroundAudio) {
-                exoPlayer.pause()
+            if (event == Lifecycle.Event.ON_STOP && !pipNow) {
+                applySpeedGestureEffect(speedGestureMachine.onCancel(forceUnlockIfLocked = false))
+                if (!allowBackgroundAudio) {
+                    exoPlayer.pause()
+                }
             } else if (event == Lifecycle.Event.ON_RESUME) {
                 isInPipMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && (activity?.isInPictureInPictureMode == true)
             }
@@ -1040,13 +1071,20 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Gently settle swipe offset whenever switching to a new video item.
+    // Gently settle swipe offset and clear any stale 2x gesture state when switching videos.
     LaunchedEffect(item.uri) {
+        applySpeedGestureEffect(speedGestureMachine.onCancel(forceUnlockIfLocked = true))
         if (swipeOffsetX.value != 0f) {
             swipeOffsetX.animateTo(
                 targetValue = 0f,
                 animationSpec = if (animationsEnabled) tween(220, easing = SlydeEasing.EmphasizedDecelerate) else tween(0)
             )
+        }
+    }
+
+    LaunchedEffect(isInPipMode, isDraggingTimeline) {
+        if (isInPipMode || isDraggingTimeline) {
+            applySpeedGestureEffect(speedGestureMachine.onCancel(forceUnlockIfLocked = false))
         }
     }
 
@@ -1164,6 +1202,13 @@ fun VideoPlayerScreen(
                     if (isInPipMode) return@pointerInput
                     detectTapGestures(
                         onTap = {
+                            if (speedGestureMachine.consumedCurrentGesture ||
+                                speedGestureState == SpeedGestureState.HOLDING_2X ||
+                                speedGestureState == SpeedGestureState.UNLOCKING
+                            ) {
+                                speedGestureMachine.clearConsumedTapFlag()
+                                return@detectTapGestures
+                            }
                             if (showControls) {
                                 showControls = false
                             } else {
@@ -1241,7 +1286,12 @@ fun VideoPlayerScreen(
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
-                                if (event.changes.count { it.pressed } >= 2 || videoZoomScale > 1.01f) break
+                                if (event.changes.count { it.pressed } >= 2 ||
+                                    videoZoomScale > 1.01f ||
+                                    speedGestureMachine.shouldBlockOtherGestures
+                                ) {
+                                    break
+                                }
                                 val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                                 if (!change.pressed) break
                                 if (change.isConsumed) break
@@ -1320,7 +1370,11 @@ fun VideoPlayerScreen(
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
-                                if (event.changes.count { it.pressed } >= 2 || videoZoomScale > 1.02f || isGestureDragging) {
+                                if (event.changes.count { it.pressed } >= 2 ||
+                                    videoZoomScale > 1.02f ||
+                                    isGestureDragging ||
+                                    speedGestureMachine.shouldBlockOtherGestures
+                                ) {
                                     break
                                 }
                                 val change = event.changes.firstOrNull { it.id == pointerId } ?: break
@@ -1380,63 +1434,91 @@ fun VideoPlayerScreen(
                         }
                     }
                 }
-                .pointerInput(settings.videoGestureControls, isInPipMode, is2xLockedActive) {
-                    if (isInPipMode) return@pointerInput
+                .pointerInput(isInPipMode, isDraggingTimeline) {
+                    if (isInPipMode || isDraggingTimeline) return@pointerInput
                     val touchSlop = viewConfiguration.touchSlop
+                    val longPressMs = 260L
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        val startTime = System.currentTimeMillis()
-                        val startY = down.position.y
+                        if (videoZoomScale > 1.01f || isGestureDragging || isHorizontalSwiping) {
+                            return@awaitEachGesture
+                        }
+                        val pointerId = down.id.value
                         val startX = down.position.x
-                        var isDownActive = true
-                        var triggeredHold = false
-                        var draggedDown = false
-                        var draggedUp = false
-                        val isLocked = is2xLockedActive
+                        val startY = down.position.y
+                        speedGestureMachine.onPointerDown(pointerId, startX, startY)
+                        speedGestureState = speedGestureMachine.state
 
+                        var movedBeforeHold = false
+                        // Independent timer coroutine ensures 2x activates IMMEDIATELY on long-press
+                        // even when the user's finger does not move a single pixel.
+                        val holdTimerJob: Job? = if (speedGestureMachine.state == SpeedGestureState.IDLE) {
+                            scope.launch {
+                                delay(longPressMs)
+                                if (!movedBeforeHold &&
+                                    videoZoomScale <= 1.01f &&
+                                    !isGestureDragging &&
+                                    !isHorizontalSwiping &&
+                                    !isDraggingTimeline
+                                ) {
+                                    applySpeedGestureEffect(
+                                        speedGestureMachine.onLongPressRecognized(pointerId)
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        }
+
+                        var pointerReleasedNormally = false
                         try {
-                            while (isDownActive) {
+                            while (true) {
                                 val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2 || videoZoomScale > 1.01f || isGestureDragging || isHorizontalSwiping) {
+                                    holdTimerJob?.cancel()
+                                    applySpeedGestureEffect(speedGestureMachine.onCancel(forceUnlockIfLocked = false))
+                                    break
+                                }
                                 val change = event.changes.firstOrNull { it.id == down.id }
                                 if (change == null || !change.pressed) {
-                                    isDownActive = false
-                                    break
-                                }
-                                if (videoZoomScale > 1.01f || isGestureDragging || isHorizontalSwiping) {
-                                    isDownActive = false
+                                    pointerReleasedNormally = true
                                     break
                                 }
 
-                                val currentY = change.position.y
-                                val currentX = change.position.x
-                                val dy = currentY - startY
-                                val dx = currentX - startX
-                                val duration = System.currentTimeMillis() - startTime
+                                val dx = change.position.x - startX
+                                val dy = change.position.y - startY
 
-                                // If locked and swiping upward (> 35px up), unlock
-                                if (isLocked && dy < -35f && abs(dy) > abs(dx) * 1.2f) {
-                                    draggedUp = true
-                                    break
-                                }
-
-                                // If not locked, hold for e.g. 240ms without movement -> temporary 2x
-                                if (!isLocked && !triggeredHold && duration >= 240L && abs(dx) < touchSlop * 2 && abs(dy) < touchSlop * 2) {
-                                    triggeredHold = true
-                                    activate2x()
-                                }
-
-                                // If temporary 2x active, slide down (> 35px down) -> lock 2x
-                                if (triggeredHold && dy > 35f && abs(dy) > abs(dx) * 1.2f) {
-                                    draggedDown = true
-                                    lock2x()
-                                    break
+                                if (speedGestureMachine.state == SpeedGestureState.IDLE) {
+                                    if (abs(dx) > touchSlop * 1.4f || abs(dy) > touchSlop * 1.4f) {
+                                        movedBeforeHold = true
+                                        holdTimerJob?.cancel()
+                                        // Not locked and moved before hold -> yield to normal tap/scroll/volume/swipe
+                                        break
+                                    }
+                                } else {
+                                    val effect = speedGestureMachine.onPointerMove(
+                                        pointerId = pointerId,
+                                        x = change.position.x,
+                                        y = change.position.y
+                                    )
+                                    if (effect !is SpeedGestureEffect.None) {
+                                        applySpeedGestureEffect(effect)
+                                    } else {
+                                        speedGestureState = speedGestureMachine.state
+                                    }
+                                    // Consume events once 2x / lock / unlock interaction owns the gesture
+                                    if (speedGestureMachine.shouldBlockOtherGestures) {
+                                        change.consume()
+                                    }
                                 }
                             }
                         } finally {
-                            if (isLocked && draggedUp) {
-                                unlock2x()
-                            } else if (!is2xLockedActive) {
-                                release2x()
+                            holdTimerJob?.cancel()
+                            if (pointerReleasedNormally) {
+                                applySpeedGestureEffect(speedGestureMachine.onPointerUp(pointerId))
+                            } else {
+                                applySpeedGestureEffect(speedGestureMachine.onCancel(forceUnlockIfLocked = false))
                             }
                         }
                     }
@@ -1444,9 +1526,12 @@ fun VideoPlayerScreen(
         )
 
         val playerMotion = LocalSlydeMotion.current
-        // 2x Playback Indicator Pill
+        // 2x Playback Indicator Pill (reflects exact state machine state; tappable when locked)
         AnimatedVisibility(
-            visible = (is2xTemporaryActive || is2xLockedActive) && !isInPipMode,
+            visible = (speedGestureState == SpeedGestureState.HOLDING_2X ||
+                speedGestureState == SpeedGestureState.LOCKED_2X ||
+                speedGestureState == SpeedGestureState.UNLOCKING ||
+                is2xTemporaryActive || is2xLockedActive) && !isInPipMode,
             enter = if (playerMotion.effectiveAnimationsEnabled) {
                 fadeIn(tween(playerMotion.scaledDuration(140), easing = SlydeEasing.EmphasizedDecelerate)) +
                     scaleIn(animationSpec = playerMotion.buttonSpring(), initialScale = 0.92f)
@@ -1458,11 +1543,29 @@ fun VideoPlayerScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = 56.dp)
+                .testTag("player_2x_status_pill")
         ) {
+            val isLockedNow = speedGestureState == SpeedGestureState.LOCKED_2X || is2xLockedActive
+            val isUnlockingNow = speedGestureState == SpeedGestureState.UNLOCKING
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.Black.copy(alpha = 0.78f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
+                color = Color.Black.copy(alpha = 0.80f),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isUnlockingNow) {
+                        Color.White.copy(alpha = 0.48f)
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = if (isLockedNow) 0.82f else 0.58f)
+                    }
+                ),
+                modifier = if (isLockedNow) {
+                    Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { unlock2x() }
+                } else {
+                    Modifier
+                }
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1470,13 +1573,21 @@ fun VideoPlayerScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        Icons.Outlined.Speed,
+                        imageVector = when {
+                            isUnlockingNow -> Icons.Rounded.LockOpen
+                            isLockedNow -> Icons.Rounded.Lock
+                            else -> Icons.Outlined.Speed
+                        },
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = if (isUnlockingNow) Color.White else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = if (is2xLockedActive) "2.0x Speed (Locked • Swipe Up to Exit)" else "2.0x Speed (Hold • Swipe Down to Lock)",
+                        text = when {
+                            isUnlockingNow -> "Release to restore normal speed"
+                            isLockedNow -> "2.0x Locked • Swipe up or tap"
+                            else -> "2.0x Speed • Slide down to lock"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -2153,8 +2264,8 @@ fun VideoPlayerScreen(
                                 .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
-                                    is2xLockedActive = false
-                                    is2xTemporaryActive = false
+                                    applySpeedGestureEffect(speedGestureMachine.onCancel(forceUnlockIfLocked = true))
+                                    speedBefore2x = speed
                                     playbackSpeed = speed
                                     exoPlayer.playbackParameters = PlaybackParameters(speed)
                                     showSpeedDialog = false

@@ -439,8 +439,8 @@ class LiquidGlassMultiApiCompatTest {
         composeTestRule.onNodeWithTag("nav_selection_indicator").assertIsDisplayed()
 
         // Identical navigation dimensions across every Android version
-        assertEquals(56f, with(density) { capsuleBounds.height.toDp().value }, 1.0f)
-        assertEquals(54f, with(density) { swipeBounds.height.toDp().value }, 1.0f)
+        assertEquals(66f, with(density) { capsuleBounds.height.toDp().value }, 1.0f)
+        assertEquals(64f, with(density) { swipeBounds.height.toDp().value }, 1.0f)
 
         // All 5 tabs remain visible, accessible, tappable, and aligned with the moving disc
         tabs.forEachIndexed { idx, tab ->

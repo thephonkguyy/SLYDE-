@@ -124,8 +124,8 @@ class DeviceRenderingCompatibilityTest {
         // Capsule and swipe button dimensions remain consistent in dp across all densities
         val capsuleHeightDp = with(density) { capsuleBounds.height.toDp().value }
         val swipeHeightDp = with(density) { swipeBounds.height.toDp().value }
-        assertEquals("Capsule height must remain ~56dp", 56f, capsuleHeightDp, 1.0f)
-        assertEquals("Swipe clear button height must remain ~54dp", 54f, swipeHeightDp, 1.0f)
+        assertEquals("Capsule height must remain ~66dp", 66f, capsuleHeightDp, 1.0f)
+        assertEquals("Swipe clear button height must remain ~64dp", 64f, swipeHeightDp, 1.0f)
         assertTrue(
             "Swipe clear button width must stay >= 48dp",
             with(density) { swipeBounds.width.toDp().value } >= 48f

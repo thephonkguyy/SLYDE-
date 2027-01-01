@@ -367,8 +367,8 @@ class FloatingCapsuleNavigationRobolectricTest {
 
         val capsuleHeightDp = with(density) { capsuleBounds.height.toDp().value }
         val swipeSizeDp = with(density) { swipeBounds.height.toDp().value }
-        assertEquals(56f, capsuleHeightDp, 1.0f)
-        assertEquals(54f, swipeSizeDp, 1.0f)
+        assertEquals(66f, capsuleHeightDp, 1.0f)
+        assertEquals(64f, swipeSizeDp, 1.0f)
         assertTrue(with(density) { swipeBounds.width.toDp().value } >= 48f)
 
         tabs.forEach { tab ->

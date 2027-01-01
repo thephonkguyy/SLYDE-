@@ -1,13 +1,17 @@
 package com.example.ui.screens
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -15,7 +19,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -48,6 +55,7 @@ import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -80,12 +88,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import com.example.model.FileFormatUtils
 import com.example.model.FileItem
 import com.example.model.MediaSourceKind
@@ -170,11 +180,23 @@ fun GalleryScreen(
 
     var layout by remember(defaultLayout) { mutableStateOf(defaultLayout) }
     var sortOption by remember(defaultSort) { mutableStateOf(defaultSort) }
+    var densityLevel by rememberSaveable { mutableStateOf(GalleryDensityLevel.fromGridColumns(gridColumns)) }
+    var pendingAnchorKey by remember { mutableStateOf<String?>(null) }
+    var densityBadgeVisible by remember { mutableStateOf(false) }
+    var densityBadgeTick by remember { mutableIntStateOf(0) }
     var showSortMenu by remember { mutableStateOf(false) }
     var selectedIds by remember(activeTab, selectedBucket) { mutableStateOf<Set<String>>(emptySet()) }
     DisposableEffect(Unit) {
         onDispose {
             selectedIds = emptySet()
+        }
+    }
+
+    LaunchedEffect(densityBadgeTick) {
+        if (densityBadgeTick > 0) {
+            densityBadgeVisible = true
+            delay(1100L)
+            densityBadgeVisible = false
         }
     }
 
@@ -196,7 +218,7 @@ fun GalleryScreen(
             }
             ImageFilter.FAVORITES -> images.filter { it.uri.toString() in favoriteUris }
         }
-        FileFormatUtils.sortItems(base, sortOption)
+        FileFormatUtils.sortItems(base, sortOption).distinctBy { it.stableKey }
     }
 
     val filteredVideos = remember(videos, videoFilter, sortOption, selectedBucket) {
@@ -211,10 +233,18 @@ fun GalleryScreen(
             }
             VideoFilter.FOLDERS -> if (selectedBucket != null) videos.filter { it.bucketName == selectedBucket } else videos
         }
-        FileFormatUtils.sortItems(base, sortOption)
+        FileFormatUtils.sortItems(base, sortOption).distinctBy { it.stableKey }
+    }
+
+    val imageGridEntries = remember(filteredImages, sortOption) {
+        buildGalleryGridEntries(filteredImages, sortOption)
+    }
+    val videoGridEntries = remember(filteredVideos, sortOption) {
+        buildGalleryGridEntries(filteredVideos, sortOption)
     }
 
     val activeItems = if (activeTab == 0) filteredImages else filteredVideos
+    val activeGridEntries = if (activeTab == 0) imageGridEntries else videoGridEntries
     val activeTotalBytes = remember(activeItems) { activeItems.sumOf { it.sizeBytes } }
     val selectionMode = selectedIds.isNotEmpty()
     val selectedItems = remember(activeItems, selectedIds) {
@@ -229,9 +259,34 @@ fun GalleryScreen(
     val albumGridState = rememberLazyGridState()
     val videoFolderListState = rememberLazyListState()
 
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val density = LocalDensity.current
-    val gridCornerPx = remember(density) { with(density) { 14.dp.toPx() } }
+    val gridCornerPx = remember(density, densityLevel) {
+        with(density) { densityLevel.cornerRadiusDp.dp.toPx() }
+    }
     val listCornerPx = remember(density) { with(density) { 12.dp.toPx() } }
+
+    val switchDensityAnchored: (GalleryDensityLevel) -> Unit = { next ->
+        if (next != densityLevel) {
+            val activeGrid = if (activeTab == 0) imageGridState else videoGridState
+            val visibleIdx = activeGrid.layoutInfo.visibleItemsInfo.map { it.index }
+            pendingAnchorKey = findFirstVisibleMediaKey(activeGridEntries, visibleIdx)
+            densityLevel = next
+            densityBadgeTick++
+            onGridColumnsChange(next.toPreferenceColumns())
+        }
+    }
+
+    // Preserve visible photo position whenever the user switches density (pinch or tap)
+    LaunchedEffect(densityLevel, activeTab, activeGridEntries) {
+        val anchor = pendingAnchorKey ?: return@LaunchedEffect
+        val targetIdx = findGridEntryIndexByKey(activeGridEntries, anchor)
+        if (targetIdx >= 0) {
+            val activeGrid = if (activeTab == 0) imageGridState else videoGridState
+            activeGrid.scrollToItem(targetIdx)
+        }
+        pendingAnchorKey = null
+    }
 
     // Register an on-demand visibility resolver for both Photos and Videos tabs so opening/closing
     // preserves exact scroll offset when the thumbnail is already visible, and scrolls ONLY when the
@@ -244,6 +299,8 @@ fun GalleryScreen(
         selectedBucket,
         filteredImages,
         filteredVideos,
+        imageGridEntries,
+        videoGridEntries,
         onRegisterEnsureThumbnailVisible
     ) {
         val resolver: suspend (String) -> Boolean = { key ->
@@ -251,12 +308,12 @@ fun GalleryScreen(
                 (activeTab == 1 && videoFilter == VideoFilter.FOLDERS && selectedBucket == null)
             if (onOverview) {
                 false
-            } else {
-                val targetList = if (activeTab == 0) filteredImages else filteredVideos
-                val idx = targetList.indexOfFirst { it.stableKey == key }
+            } else if (layout == ViewLayout.GRID) {
+                val entries = if (activeTab == 0) imageGridEntries else videoGridEntries
+                val idx = findGridEntryIndexByKey(entries, key)
                 if (idx < 0) {
                     false
-                } else if (layout == ViewLayout.GRID) {
+                } else {
                     val activeGrid = if (activeTab == 0) imageGridState else videoGridState
                     val info = activeGrid.layoutInfo
                     val vpStart = info.viewportStartOffset
@@ -273,6 +330,12 @@ fun GalleryScreen(
                         withFrameNanos { }
                     }
                     true
+                }
+            } else {
+                val targetList = if (activeTab == 0) filteredImages else filteredVideos
+                val idx = targetList.indexOfFirst { it.stableKey == key }
+                if (idx < 0) {
+                    false
                 } else {
                     val activeList = if (activeTab == 0) imageListState else videoListState
                     val info = activeList.layoutInfo
@@ -298,14 +361,17 @@ fun GalleryScreen(
     }
 
     // Ensure the photo last viewed in ImageViewer stays visible in the gallery without resetting scroll
-    LaunchedEffect(focusedImageKey, activeTab, layout) {
+    LaunchedEffect(focusedImageKey, activeTab, layout, imageGridEntries) {
         if (focusedImageKey != null && activeTab == 0) {
-            val idx = filteredImages.indexOfFirst { it.stableKey == focusedImageKey }
-            if (idx >= 0) {
-                if (layout == ViewLayout.GRID) {
+            if (layout == ViewLayout.GRID) {
+                val idx = findGridEntryIndexByKey(imageGridEntries, focusedImageKey)
+                if (idx >= 0) {
                     val isVisible = imageGridState.layoutInfo.visibleItemsInfo.any { it.index == idx }
                     if (!isVisible) imageGridState.scrollToItem(idx)
-                } else {
+                }
+            } else {
+                val idx = filteredImages.indexOfFirst { it.stableKey == focusedImageKey }
+                if (idx >= 0) {
                     val isVisible = imageListState.layoutInfo.visibleItemsInfo.any { it.index == idx }
                     if (!isVisible) imageListState.scrollToItem(idx)
                 }
@@ -357,22 +423,25 @@ fun GalleryScreen(
                 IconButton(
                     onClick = {
                         if (layout == ViewLayout.GRID) {
-                            val nextCols = when (gridColumns) {
-                                2 -> 3
-                                3 -> 4
-                                else -> 0 // switch to list
+                            if (densityLevel == GalleryDensityLevel.FOCUS) {
+                                layout = ViewLayout.LIST
+                            } else {
+                                switchDensityAnchored(densityLevel.nextCycle())
                             }
-                            if (nextCols == 0) layout = ViewLayout.LIST else onGridColumnsChange(nextCols)
                         } else {
                             layout = ViewLayout.GRID
-                            onGridColumnsChange(2)
+                            switchDensityAnchored(GalleryDensityLevel.STANDARD)
                         }
                     },
                     modifier = Modifier.testTag("gallery_layout_toggle")
                 ) {
                     Icon(
-                        imageVector = if (layout == ViewLayout.GRID) Icons.Outlined.GridView else Icons.AutoMirrored.Rounded.ViewList,
-                        contentDescription = "Cycle grid size or list layout"
+                        imageVector = when {
+                            layout == ViewLayout.LIST -> Icons.AutoMirrored.Rounded.ViewList
+                            densityLevel == GalleryDensityLevel.WIDE || densityLevel == GalleryDensityLevel.FOCUS -> Icons.Outlined.ViewAgenda
+                            else -> Icons.Outlined.GridView
+                        },
+                        contentDescription = "Cycle gallery density (${densityLevel.label}) or list layout"
                     )
                 }
                 IconButton(onClick = { showSortMenu = true }, modifier = Modifier.testTag("gallery_sort_button")) {
@@ -413,6 +482,34 @@ fun GalleryScreen(
                             onOpenMediaSources(if (activeTab == 0) MediaSourceKind.PHOTO else MediaSourceKind.VIDEO)
                         },
                         testTag = "gallery_media_sources_button"
+                    )
+                }
+                if (layout == ViewLayout.GRID) {
+                    FilterChip(
+                        selected = densityLevel == GalleryDensityLevel.WIDE || densityLevel == GalleryDensityLevel.FOCUS,
+                        onClick = {
+                            val next = if (densityLevel == GalleryDensityLevel.WIDE) {
+                                GalleryDensityLevel.FOCUS
+                            } else if (densityLevel == GalleryDensityLevel.FOCUS) {
+                                GalleryDensityLevel.STANDARD
+                            } else {
+                                GalleryDensityLevel.WIDE
+                            }
+                            switchDensityAnchored(next)
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (densityLevel == GalleryDensityLevel.WIDE || densityLevel == GalleryDensityLevel.FOCUS) {
+                                    Icons.Outlined.ViewAgenda
+                                } else {
+                                    Icons.Outlined.GridView
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text(densityLevel.label) },
+                        modifier = Modifier.testTag("gallery_density_chip")
                     )
                 }
                 if (activeTab == 0) {
@@ -530,140 +627,301 @@ fun GalleryScreen(
                     }
                 )
             } else if (layout == ViewLayout.GRID) {
-                val cols = if (activeTab == 1) gridColumns.coerceAtMost(3) else gridColumns.coerceIn(2, 4)
+                val isVideoTab = activeTab == 1
+                val cols = densityLevel.columnsFor(isVideo = isVideoTab, isLandscape = isLandscape)
                 val activeGridState = if (activeTab == 0) imageGridState else videoGridState
                 val bottomInset = contentPadding.calculateBottomPadding() + if (selectionMode) 156.dp else 104.dp
-                var pinchScale by remember { mutableFloatStateOf(1f) }
+                val cellCorner = densityLevel.cornerRadiusDp.dp
+                val cellAspect = densityLevel.aspectRatioFor(isVideo = isVideoTab)
+                val thumbSize = densityLevel.thumbSizePx
+                var rawPinchScale by remember { mutableFloatStateOf(1f) }
+                val animatedPinchScale by animateFloatAsState(
+                    targetValue = rawPinchScale.coerceIn(0.94f, 1.06f),
+                    animationSpec = tween(durationMillis = 120),
+                    label = "galleryPinchScale"
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .pointerInput(gridColumns) {
-                            detectTransformGestures { _, _, zoom, _ ->
-                                pinchScale *= zoom
-                                if (pinchScale > 1.25f) {
-                                    val newCols = (gridColumns - 1).coerceIn(2, 5)
-                                    if (newCols != gridColumns) {
-                                        onGridColumnsChange(newCols)
-                                    }
-                                    pinchScale = 1f
-                                } else if (pinchScale < 0.80f) {
-                                    val newCols = (gridColumns + 1).coerceIn(2, 5)
-                                    if (newCols != gridColumns) {
-                                        onGridColumnsChange(newCols)
-                                    }
-                                    pinchScale = 1f
+                        .pointerInput(densityLevel, activeTab, activeGridEntries) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var cumulativeZoom = 1f
+                                var isPinching = false
+                                try {
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pressedCount = event.changes.count { it.pressed }
+                                        if (pressedCount >= 2) {
+                                            isPinching = true
+                                            val zoomChange = event.calculateZoom()
+                                            if (zoomChange.isFinite() && zoomChange > 0f) {
+                                                cumulativeZoom *= zoomChange
+                                                rawPinchScale = cumulativeZoom.coerceIn(0.90f, 1.12f)
+                                                if (cumulativeZoom >= 1.24f) {
+                                                    val next = densityLevel.zoomIn()
+                                                    if (next != densityLevel) {
+                                                        switchDensityAnchored(next)
+                                                    }
+                                                    cumulativeZoom = 1f
+                                                    rawPinchScale = 1f
+                                                } else if (cumulativeZoom <= 0.80f) {
+                                                    val next = densityLevel.zoomOut()
+                                                    if (next != densityLevel) {
+                                                        switchDensityAnchored(next)
+                                                    }
+                                                    cumulativeZoom = 1f
+                                                    rawPinchScale = 1f
+                                                }
+                                            }
+                                            event.changes.forEach { if (it.pressed) it.consume() }
+                                        } else if (isPinching) {
+                                            // Second finger lifted -> stop pinch smoothly
+                                            rawPinchScale = 1f
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                } finally {
+                                    rawPinchScale = 1f
                                 }
                             }
                         }
+                        .testTag("gallery_grid_container")
                 ) {
                     LazyVerticalGrid(
                         state = activeGridState,
                         columns = GridCells.Fixed(cols),
                         contentPadding = PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
+                            start = densityLevel.horizontalPaddingDp.dp,
+                            end = densityLevel.horizontalPaddingDp.dp,
                             top = 4.dp,
                             bottom = bottomInset
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(densityLevel.spacingDp.dp),
+                        verticalArrangement = Arrangement.spacedBy(densityLevel.spacingDp.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = animatedPinchScale
+                                scaleY = animatedPinchScale
+                            }
+                            .testTag("gallery_grid")
                     ) {
-                        items(activeItems, key = { it.stableKey }) { item ->
-                            val isSelected = item.stableKey in selectedIds
-                            val isFav = item.uri.toString() in favoriteUris
-                            if (onThumbnailDisposed != null) {
-                                DisposableEffect(item.stableKey) {
-                                    onDispose { onThumbnailDisposed(item.stableKey) }
+                        items(
+                            items = activeGridEntries,
+                            key = { entry -> entry.entryKey },
+                            contentType = { entry ->
+                                if (entry is GalleryGridEntry.SectionHeader) "section_header" else "media_tile"
+                            },
+                            span = { entry ->
+                                if (entry is GalleryGridEntry.SectionHeader) {
+                                    GridItemSpan(maxLineSpan)
+                                } else {
+                                    GridItemSpan(1)
                                 }
                             }
-                            val isHiddenForReturn = item.stableKey == hiddenThumbnailKey
-                            val selectionBorderColor by animateColorAsState(
-                                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                animationSpec = LocalSlydeMotion.current.buttonSpring(),
-                                label = "gallerySelectionBorder"
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .aspectRatio(if (activeTab == 0) 1f else 1.35f)
-                                    .slydeGridItemMotion(activeGridState, item.stableKey)
-                                    .then(
-                                        if (onThumbnailPositioned != null || onThumbnailTargetPositioned != null) {
-                                            Modifier.onGloballyPositioned { coords ->
-                                                if (!coords.isAttached) return@onGloballyPositioned
-                                                val bounds = coords.boundsInRoot()
-                                                onThumbnailPositioned?.invoke(item.stableKey, bounds)
-                                                onThumbnailTargetPositioned?.invoke(
-                                                    item.stableKey,
-                                                    ThumbnailTargetBounds(rectInRoot = bounds, cornerRadiusPx = gridCornerPx)
+                        ) { entry ->
+                            when (entry) {
+                                is GalleryGridEntry.SectionHeader -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(
+                                                start = if (densityLevel.horizontalPaddingDp < 8f) 12.dp else 4.dp,
+                                                end = if (densityLevel.horizontalPaddingDp < 8f) 12.dp else 4.dp,
+                                                top = 12.dp,
+                                                bottom = 4.dp
+                                            )
+                                            .animateItem(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = entry.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${entry.count}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                is GalleryGridEntry.MediaItem -> {
+                                    val item = entry.item
+                                    val isSelected = item.stableKey in selectedIds
+                                    val isFav = item.uri.toString() in favoriteUris
+                                    if (onThumbnailDisposed != null) {
+                                        DisposableEffect(item.stableKey) {
+                                            onDispose { onThumbnailDisposed(item.stableKey) }
+                                        }
+                                    }
+                                    val isHiddenForReturn = item.stableKey == hiddenThumbnailKey
+                                    val selectionBorderColor by animateColorAsState(
+                                        targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        animationSpec = LocalSlydeMotion.current.buttonSpring(),
+                                        label = "gallerySelectionBorder"
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .aspectRatio(cellAspect)
+                                            .animateItem()
+                                            .slydeGridItemMotion(activeGridState, item.stableKey)
+                                            .then(
+                                                if (onThumbnailPositioned != null || onThumbnailTargetPositioned != null) {
+                                                    Modifier.onGloballyPositioned { coords ->
+                                                        if (!coords.isAttached) return@onGloballyPositioned
+                                                        val bounds = coords.boundsInRoot()
+                                                        onThumbnailPositioned?.invoke(item.stableKey, bounds)
+                                                        onThumbnailTargetPositioned?.invoke(
+                                                            item.stableKey,
+                                                            ThumbnailTargetBounds(rectInRoot = bounds, cornerRadiusPx = gridCornerPx)
+                                                        )
+                                                    }
+                                                } else Modifier
+                                            )
+                                            .graphicsLayer {
+                                                alpha = if (isHiddenForReturn) 0f else 1f
+                                            }
+                                            .clip(RoundedCornerShape(cellCorner))
+                                            .border(
+                                                width = if (isSelected) 2.5.dp else 0.dp,
+                                                color = selectionBorderColor,
+                                                shape = RoundedCornerShape(cellCorner)
+                                            )
+                                            .combinedClickable(
+                                                onClick = {
+                                                    if (selectionMode) {
+                                                        selectedIds = if (isSelected) selectedIds - item.stableKey else selectedIds + item.stableKey
+                                                    } else {
+                                                        if (activeTab == 0) onOpenImage(item, activeItems) else onPlayVideo(item)
+                                                    }
+                                                },
+                                                onLongClick = { selectedIds = selectedIds + item.stableKey }
+                                            )
+                                    ) {
+                                        FileThumbnail(
+                                            item = item,
+                                            modifier = Modifier.fillMaxSize(),
+                                            cornerRadius = cellCorner,
+                                            sizePx = thumbSize
+                                        )
+                                        if (activeTab == 1) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .align(Alignment.BottomCenter)
+                                                    .background(
+                                                        Brush.verticalGradient(
+                                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                                                        )
+                                                    )
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = FileFormatUtils.formatDuration(item.durationMillis),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.Medium
+                                                    )
+                                                    if (densityLevel.showWideOverlay) {
+                                                        Text(
+                                                            text = item.name,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = Color.White.copy(alpha = 0.85f),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.padding(start = 8.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.Center)
+                                                    .size(if (densityLevel == GalleryDensityLevel.WIDE || densityLevel == GalleryDensityLevel.FOCUS) 40.dp else 30.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.48f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.PlayArrow,
+                                                    contentDescription = "Play",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(if (densityLevel == GalleryDensityLevel.WIDE || densityLevel == GalleryDensityLevel.FOCUS) 24.dp else 18.dp)
                                                 )
                                             }
-                                        } else Modifier
-                                    )
-                                    .graphicsLayer {
-                                        alpha = if (isHiddenForReturn) 0f else 1f
-                                    }
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .border(
-                                        width = if (isSelected) 2.5.dp else 0.dp,
-                                        color = selectionBorderColor,
-                                        shape = RoundedCornerShape(14.dp)
-                                    )
-                                .combinedClickable(
-                                    onClick = {
-                                        if (selectionMode) {
-                                            selectedIds = if (isSelected) selectedIds - item.stableKey else selectedIds + item.stableKey
-                                        } else {
-                                            if (activeTab == 0) onOpenImage(item, activeItems) else onPlayVideo(item)
+                                        } else if (densityLevel == GalleryDensityLevel.FOCUS && !selectionMode) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .align(Alignment.BottomCenter)
+                                                    .background(
+                                                        Brush.verticalGradient(
+                                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.48f))
+                                                        )
+                                                    )
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                            ) {
+                                                Text(
+                                                    text = item.name,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color.White.copy(alpha = 0.92f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
-                                    },
-                                    onLongClick = { selectedIds = selectedIds + item.stableKey }
-                                )
-                        ) {
-                            FileThumbnail(
-                                item = item,
-                                modifier = Modifier.fillMaxSize(),
-                                cornerRadius = 14.dp,
-                                sizePx = if (cols >= 4) 220 else 360
-                            )
-                            if (activeTab == 1) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .align(Alignment.BottomCenter)
-                                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))))
-                                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = FileFormatUtils.formatDuration(item.durationMillis),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Medium
-                                    )
+                                        if (selectionMode) {
+                                            SelectionOverlayBadge(
+                                                selected = isSelected,
+                                                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                                            )
+                                        } else if (isFav && activeTab == 0) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Favorite,
+                                                contentDescription = "Favorite",
+                                                tint = StatusDelete,
+                                                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(16.dp)
+                                            )
+                                        }
+                                    }
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(30.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.48f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = Color.White, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                            if (selectionMode) {
-                                SelectionOverlayBadge(selected = isSelected, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
-                            } else if (isFav && activeTab == 0) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Favorite,
-                                    contentDescription = "Favorite",
-                                    tint = StatusDelete,
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(16.dp)
-                                )
                             }
                         }
                     }
+                    // Subtle density pill shown briefly while pinching or cycling modes
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = densityBadgeVisible,
+                        enter = fadeIn(tween(130)) + scaleIn(tween(130), initialScale = 0.92f),
+                        exit = fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.94f),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 12.dp)
+                            .testTag("gallery_density_indicator")
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.90f),
+                            shadowElevation = 4.dp
+                        ) {
+                            Text(
+                                text = "${densityLevel.label} • $cols cols",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.inverseOnSurface,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                     SlydeGridScrollbar(
                         state = activeGridState,
