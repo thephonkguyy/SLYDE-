@@ -133,6 +133,9 @@ import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.TitaniumAccent
+import com.example.ui.theme.TitaniumAccentDeep
+import com.example.ui.theme.TitaniumHighlight
 
 private val PLAYBACK_SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
 
@@ -450,6 +453,16 @@ fun SettingsScreen(
                             AccentPreset.BLUE -> ElectricBlue
                             AccentPreset.PURPLE -> ElectricViolet
                             AccentPreset.PINK -> AccentPink
+                            AccentPreset.TITANIUM -> TitaniumAccent
+                        }
+                        val swatchBrush = if (preset == AccentPreset.TITANIUM) {
+                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                colors = listOf(TitaniumHighlight, TitaniumAccent, TitaniumAccentDeep)
+                            )
+                        } else {
+                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                colors = listOf(color, color)
+                            )
                         }
                         val isSelected = settings.accentPreset == preset
                         val swatchScale by animateFloatAsState(
@@ -493,13 +506,13 @@ fun SettingsScreen(
                                     )
                                     .padding(ringPadding.coerceAtLeast(0.dp))
                                     .clip(CircleShape)
-                                    .background(color)
+                                    .background(swatchBrush)
                             ) {
                                 if (isSelected) {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = null,
-                                        tint = Color.White,
+                                        tint = if (preset == AccentPreset.TITANIUM) Color(0xFF12161C) else Color.White,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }

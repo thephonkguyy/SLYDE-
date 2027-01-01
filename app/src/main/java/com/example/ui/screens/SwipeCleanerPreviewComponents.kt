@@ -75,10 +75,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -107,6 +109,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -139,6 +142,8 @@ import com.example.model.SwipeFilterConfig
 import com.example.model.SwipeSortOption
 import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.FormatTagChip
+import com.example.ui.components.drawLiquidGlassFrontSpecularOverlay
+import com.example.ui.components.drawLiquidGlassPerimeterFallback
 import com.example.ui.theme.AccentDanger
 import com.example.ui.theme.AccentSuccess
 import com.example.ui.theme.JetBrainsMono
@@ -215,16 +220,24 @@ internal fun SwipeTopBar(
 ) {
     val glass = LocalGlassTokens.current
     var showDocMenu by remember { mutableStateOf(false) }
+    val primary = MaterialTheme.colorScheme.primary
 
-    val circleBg = if (glass.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f)
-    val circleBorder = if (glass.isDark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.09f)
-    val activeAccentBg = MaterialTheme.colorScheme.primary.copy(alpha = if (glass.isDark) 0.22f else 0.14f)
-    val activeAccentBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)
+    val circleBg = when {
+        glass.isAmoled -> Color(0xFF14161B)
+        glass.isDark -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
+        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+    }
+    val circleBorder = when {
+        glass.isDark -> Color.White.copy(alpha = 0.08f)
+        else -> Color.Black.copy(alpha = 0.08f)
+    }
+    val activeAccentBg = primary.copy(alpha = if (glass.isDark) 0.16f else 0.12f)
+    val activeAccentBorder = primary.copy(alpha = if (glass.isDark) 0.42f else 0.36f)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = if (isRootTab) 12.dp else 0.dp, end = 2.dp, top = 4.dp, bottom = 2.dp),
+            .padding(start = if (isRootTab) 12.dp else 0.dp, end = 0.dp, top = 4.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (!isRootTab) {
@@ -238,20 +251,29 @@ internal fun SwipeTopBar(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.size(22.dp)
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = circleBg,
+                    border = BorderStroke(0.65.dp, circleBorder),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
         }
         Text(
             text = "Swipe Cleaner",
             style = MaterialTheme.typography.titleMedium.copy(
-                fontSize = 17.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.4).sp
+                letterSpacing = (-0.3).sp
             ),
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
@@ -464,6 +486,7 @@ private fun TopBarCircleButton(
     badgeContentColor: Color = Color.White
 ) {
     val glass = LocalGlassTokens.current
+    val density = LocalDensity.current
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
@@ -479,15 +502,35 @@ private fun TopBarCircleButton(
             Surface(
                 shape = CircleShape,
                 color = containerColor,
-                border = BorderStroke(1.dp, borderColor),
-                modifier = Modifier.size(38.dp)
+                border = BorderStroke(0.65.dp, borderColor),
+                shadowElevation = if (!glass.isDark) 1.dp else 0.dp,
+                modifier = Modifier
+                    .size(36.dp)
+                    .then(
+                        if (glass.liquidGlassEnabled) {
+                            Modifier.drawWithContent {
+                                drawContent()
+                                drawLiquidGlassFrontSpecularOverlay(
+                                    density = density,
+                                    cornerRadiusPx = size.minDimension * 0.5f,
+                                    isDark = glass.isDark,
+                                    rippleOriginX = size.width * 0.5f,
+                                    ripplePhase = 0f,
+                                    rippleStrength = 0f,
+                                    isCircularDroplet = true
+                                )
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = contentDescription,
                         tint = tint,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -496,20 +539,21 @@ private fun TopBarCircleButton(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = 3.dp, y = (-2).dp)
-                        .height(17.dp)
+                        .offset(x = 2.dp, y = (-1).dp)
+                        .height(16.dp)
                         .clip(CircleShape)
                         .background(badgeColor)
-                        .border(1.dp, if (glass.isDark) Color.White.copy(alpha = 0.2f) else Color.Black.copy(alpha = 0.14f), CircleShape)
+                        .border(0.75.dp, if (glass.isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f), CircleShape)
                         .padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
+                            fontSize = 9.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            lineHeight = 10.sp
+                            lineHeight = 10.sp,
+                            fontFeatureSettings = "tnum"
                         ),
                         color = badgeContentColor
                     )
@@ -526,6 +570,7 @@ internal fun SwipeCategoryPillsRow(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassTokens.current
+    val primary = MaterialTheme.colorScheme.primary
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -537,20 +582,19 @@ internal fun SwipeCategoryPillsRow(
         SwipeMediaChip.entries.forEach { chip ->
             val isSelected = chip == activeChip
             val bgColor = when {
-                isSelected && glass.isDark -> Color(0xFF28313D)
-                isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                glass.isDark -> Color.White.copy(alpha = 0.035f)
-                else -> Color.Black.copy(alpha = 0.035f)
+                isSelected -> primary.copy(alpha = if (glass.isDark) 0.16f else 0.12f)
+                glass.isAmoled -> Color.White.copy(alpha = 0.025f)
+                glass.isDark -> Color.White.copy(alpha = 0.03f)
+                else -> Color.Black.copy(alpha = 0.025f)
             }
             val borderColor = when {
-                isSelected && glass.isDark -> Color(0xFF56657A)
-                isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                glass.isDark -> Color.White.copy(alpha = 0.14f)
-                else -> Color.Black.copy(alpha = 0.12f)
+                isSelected -> primary.copy(alpha = if (glass.isDark) 0.48f else 0.42f)
+                glass.isDark -> Color.White.copy(alpha = 0.09f)
+                else -> Color.Black.copy(alpha = 0.09f)
             }
             val textColor = when {
-                isSelected && glass.isDark -> Color(0xFFDFECFF)
-                isSelected -> MaterialTheme.colorScheme.primary
+                isSelected && glass.isDark -> MaterialTheme.colorScheme.onBackground
+                isSelected -> primary
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             }
             Box(
@@ -567,17 +611,18 @@ internal fun SwipeCategoryPillsRow(
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = bgColor,
-                    border = BorderStroke(1.dp, borderColor)
+                    border = BorderStroke(if (isSelected) 0.85.dp else 0.6.dp, borderColor)
                 ) {
                     Text(
                         text = chip.label,
                         style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 13.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                            fontSize = 12.5.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            letterSpacing = (-0.1).sp
                         ),
                         color = textColor,
                         maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                     )
                 }
             }
@@ -601,30 +646,55 @@ internal fun SwipeStatsBarCard(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassTokens.current
+    val density = LocalDensity.current
     val animatedProgress by animateFloatAsState(
         targetValue = progressFraction.coerceIn(0f, 1f),
         animationSpec = if (animationsEnabled) tween(320) else tween(0),
         label = "swipeStatsProgress"
     )
-    val cardBg = if (glass.isDark) Color(0xFF101318).copy(alpha = 0.90f) else glass.glassSurfaceElevated
-    val cardBorder = if (glass.isDark) Color.White.copy(alpha = 0.09f) else glass.glassBorder
-    val accentBlue = MaterialTheme.colorScheme.primary
+    val cardBg = when {
+        glass.isAmoled -> Color(0xFF0C0E12)
+        glass.isDark -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (glass.liquidGlassEnabled) 0.80f else 0.96f)
+        else -> MaterialTheme.colorScheme.surface.copy(alpha = if (glass.liquidGlassEnabled) 0.88f else 0.98f)
+    }
+    val cardBorder = if (glass.isDark) Color.White.copy(alpha = 0.075f) else Color.Black.copy(alpha = 0.07f)
+    val accentColor = MaterialTheme.colorScheme.primary
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = cardBg,
-            border = BorderStroke(1.dp, cardBorder),
-            modifier = Modifier.fillMaxWidth()
+            border = BorderStroke(0.65.dp, cardBorder),
+            shadowElevation = if (!glass.isDark) 1.dp else 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (glass.liquidGlassEnabled) {
+                        Modifier.drawWithContent {
+                            drawContent()
+                            drawLiquidGlassFrontSpecularOverlay(
+                                density = density,
+                                cornerRadiusPx = 18.dp.toPx(),
+                                isDark = glass.isDark,
+                                rippleOriginX = size.width * 0.5f,
+                                ripplePhase = 0f,
+                                rippleStrength = 0f,
+                                isCircularDroplet = false
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -632,50 +702,37 @@ internal fun SwipeStatsBarCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CompactStatCell("Found", "$foundTotal", MaterialTheme.colorScheme.onBackground, animationsEnabled, Modifier.weight(1f))
-                    CompactStatCell("Reviewed", "$reviewedTotal", accentBlue, animationsEnabled, Modifier.weight(1f))
+                    CompactStatCell("Reviewed", "$reviewedTotal", accentColor, animationsEnabled, Modifier.weight(1f))
                     CompactStatCell("Remaining", "$remaining", MaterialTheme.colorScheme.onBackground, animationsEnabled, Modifier.weight(1f))
                     CompactStatCell("Kept", "$keptCount", AccentSuccess, animationsEnabled, Modifier.weight(1f))
                     CompactStatCell("Pending", "$pendingDeleteCount", AccentDanger, animationsEnabled, Modifier.weight(1f))
-                    CompactStatCell("Recovery", FileFormatUtils.formatBytes(pendingDeleteBytes), accentBlue, animationsEnabled, Modifier.weight(1.25f))
+                    CompactStatCell("Recovery", FileFormatUtils.formatBytes(pendingDeleteBytes), accentColor, animationsEnabled, Modifier.weight(1.28f))
                 }
 
-                // Thin bottom progress track with glowing dot tip & end dot
-                val trackColor = if (glass.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
-                val tipGlow = accentBlue.copy(alpha = if (glass.isDark) 0.42f else 0.25f)
+                // Clean slim rounded progress track without glow clutter
+                val trackColor = if (glass.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.08f)
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(10.dp)
+                        .padding(horizontal = 4.dp)
+                        .height(3.5.dp)
                 ) {
-                    val trackH = 4.dp.toPx()
-                    val cy = size.height / 2f
-                    val radius = trackH / 2f
+                    val radius = size.height / 2f
                     drawRoundRect(
                         color = trackColor,
-                        topLeft = Offset(0f, cy - radius),
-                        size = Size(size.width, trackH),
+                        topLeft = Offset.Zero,
+                        size = size,
                         cornerRadius = CornerRadius(radius, radius)
                     )
-                    val filledW = (size.width * animatedProgress).coerceAtLeast(if (animatedProgress > 0f) trackH * 2f else 0f)
+                    val filledW = (size.width * animatedProgress).coerceAtLeast(if (animatedProgress > 0f) size.height else 0f)
                     if (filledW > 0f) {
                         drawRoundRect(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(accentBlue.copy(alpha = 0.72f), accentBlue)
-                            ),
-                            topLeft = Offset(0f, cy - radius),
-                            size = Size(filledW, trackH),
+                            color = accentColor,
+                            topLeft = Offset.Zero,
+                            size = Size(filledW, size.height),
                             cornerRadius = CornerRadius(radius, radius)
                         )
-                        val tipX = filledW.coerceIn(radius, size.width - radius)
-                        drawCircle(color = tipGlow, radius = 6.dp.toPx(), center = Offset(tipX, cy))
-                        drawCircle(color = accentBlue, radius = 2.6.dp.toPx(), center = Offset(tipX, cy))
                     }
-                    // Subtle end indicator dot matching the reference
-                    drawCircle(
-                        color = trackColor.copy(alpha = (trackColor.alpha + 0.18f).coerceAtMost(0.55f)),
-                        radius = 2.dp.toPx(),
-                        center = Offset(size.width - 2.dp.toPx(), cy)
-                    )
                 }
             }
         }
@@ -683,8 +740,8 @@ internal fun SwipeStatsBarCard(
         if (activeBanner.isNotBlank()) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = if (glass.isDark) 0.10f else 0.08f),
-                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                color = accentColor.copy(alpha = if (glass.isDark) 0.10f else 0.07f),
+                border = BorderStroke(0.6.dp, accentColor.copy(alpha = 0.24f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onBannerClick)
@@ -698,11 +755,11 @@ internal fun SwipeStatsBarCard(
                     Text(
                         text = activeBanner,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.5.sp,
-                            letterSpacing = 0.7.sp,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.5.sp,
                             fontWeight = FontWeight.SemiBold
                         ),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = accentColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -710,7 +767,7 @@ internal fun SwipeStatsBarCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = sortLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
                     )
@@ -728,10 +785,16 @@ private fun CompactStatCell(
     animationsEnabled: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val valueStyle = MaterialTheme.typography.titleSmall.copy(
+        fontSize = 13.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.2).sp,
+        fontFeatureSettings = "tnum"
+    )
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(1.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         if (animationsEnabled) {
             AnimatedContent(
@@ -741,32 +804,33 @@ private fun CompactStatCell(
             ) { target ->
                 Text(
                     text = target,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
+                    style = valueStyle,
                     color = valueColor,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         } else {
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                ),
+                style = valueStyle,
                 color = valueColor,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Normal,
+                letterSpacing = 0.sp
+            ),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -788,41 +852,23 @@ internal fun SwipeAmbientEdgeGlow(
 
     Canvas(modifier = modifier.fillMaxSize()) {
         if (leftStrength > 0.01f) {
-            val alpha = 0.24f * leftStrength
+            val alpha = 0.14f * leftStrength
             drawRect(
                 brush = Brush.horizontalGradient(
                     colors = listOf(AccentDanger.copy(alpha = alpha), Color.Transparent),
                     startX = 0f,
-                    endX = size.width * 0.48f
+                    endX = size.width * 0.42f
                 )
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(AccentDanger.copy(alpha = alpha * 0.7f), Color.Transparent),
-                    center = Offset(0f, size.height * 0.5f),
-                    radius = size.height * 0.48f
-                ),
-                radius = size.height * 0.48f,
-                center = Offset(0f, size.height * 0.5f)
             )
         }
         if (rightStrength > 0.01f) {
-            val alpha = 0.24f * rightStrength
+            val alpha = 0.14f * rightStrength
             drawRect(
                 brush = Brush.horizontalGradient(
                     colors = listOf(Color.Transparent, AccentSuccess.copy(alpha = alpha)),
-                    startX = size.width * 0.52f,
+                    startX = size.width * 0.58f,
                     endX = size.width
                 )
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(AccentSuccess.copy(alpha = alpha * 0.7f), Color.Transparent),
-                    center = Offset(size.width, size.height * 0.5f),
-                    radius = size.height * 0.48f
-                ),
-                radius = size.height * 0.48f,
-                center = Offset(size.width, size.height * 0.5f)
             )
         }
     }
@@ -837,11 +883,15 @@ internal fun SwipeEdgeNavButton(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassTokens.current
-    val bg = if (glass.isDark) Color(0xFF14171D).copy(alpha = if (enabled) 0.78f else 0.35f)
-    else Color.White.copy(alpha = if (enabled) 0.85f else 0.40f)
-    val border = if (glass.isDark) Color.White.copy(alpha = if (enabled) 0.14f else 0.06f)
-    else Color.Black.copy(alpha = if (enabled) 0.12f else 0.05f)
-    val iconTint = MaterialTheme.colorScheme.onBackground.copy(alpha = if (enabled) 0.9f else 0.28f)
+    val density = LocalDensity.current
+    val bg = when {
+        glass.isAmoled -> Color(0xFF14161B).copy(alpha = if (enabled) 0.88f else 0.36f)
+        glass.isDark -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (enabled) 0.84f else 0.32f)
+        else -> MaterialTheme.colorScheme.surface.copy(alpha = if (enabled) 0.94f else 0.44f)
+    }
+    val border = if (glass.isDark) Color.White.copy(alpha = if (enabled) 0.10f else 0.04f)
+    else Color.Black.copy(alpha = if (enabled) 0.09f else 0.04f)
+    val iconTint = MaterialTheme.colorScheme.onBackground.copy(alpha = if (enabled) 0.88f else 0.25f)
 
     Box(
         modifier = modifier
@@ -856,19 +906,37 @@ internal fun SwipeEdgeNavButton(
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = CircleShape,
             color = bg,
-            border = BorderStroke(1.dp, border),
+            border = BorderStroke(0.65.dp, border),
+            shadowElevation = if (!glass.isDark && enabled) 1.5.dp else 0.dp,
             modifier = Modifier
-                .width(34.dp)
-                .height(48.dp)
+                .size(34.dp)
+                .then(
+                    if (glass.liquidGlassEnabled && enabled) {
+                        Modifier.drawWithContent {
+                            drawContent()
+                            drawLiquidGlassFrontSpecularOverlay(
+                                density = density,
+                                cornerRadiusPx = size.minDimension * 0.5f,
+                                isDark = glass.isDark,
+                                rippleOriginX = size.width * 0.5f,
+                                ripplePhase = 0f,
+                                rippleStrength = 0f,
+                                isCircularDroplet = true
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = if (isNext) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                     contentDescription = if (isNext) "Next file" else "Previous file",
                     tint = iconTint,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -887,26 +955,51 @@ internal fun SwipeFullScreenMediaViewport(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassTokens.current
+    val density = LocalDensity.current
     val safeThreshold = thresholdPx.coerceAtLeast(180f)
     val keepAlpha = (swipeOffset / safeThreshold).coerceIn(0f, 1f)
     val deleteAlpha = (-swipeOffset / safeThreshold).coerceIn(0f, 1f)
 
     val subtleBorderColor = when {
-        keepAlpha > 0.12f -> AccentSuccess.copy(alpha = 0.25f + 0.55f * keepAlpha)
-        deleteAlpha > 0.12f -> AccentDanger.copy(alpha = 0.25f + 0.55f * deleteAlpha)
-        glass.isDark -> Color.White.copy(alpha = 0.08f)
-        else -> Color.Black.copy(alpha = 0.08f)
+        keepAlpha > 0.12f -> AccentSuccess.copy(alpha = 0.28f + 0.50f * keepAlpha)
+        deleteAlpha > 0.12f -> AccentDanger.copy(alpha = 0.28f + 0.50f * deleteAlpha)
+        glass.isDark -> Color.White.copy(alpha = 0.07f)
+        else -> Color.Black.copy(alpha = 0.075f)
+    }
+
+    val cardBg = when {
+        glass.isAmoled -> Color(0xFF07080B)
+        glass.isDark -> MaterialTheme.colorScheme.surfaceContainerLow
+        else -> MaterialTheme.colorScheme.surfaceContainerLowest
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(22.dp))
-            .background(if (glass.isAmoled) Color(0xFF040507) else glass.previewViewportBg)
+            .clip(RoundedCornerShape(24.dp))
+            .background(cardBg)
             .border(
-                width = if (keepAlpha > 0.12f || deleteAlpha > 0.12f) 1.5.dp else 0.75.dp,
+                width = if (keepAlpha > 0.12f || deleteAlpha > 0.12f) 1.dp else 0.65.dp,
                 color = subtleBorderColor,
-                shape = RoundedCornerShape(22.dp)
+                shape = RoundedCornerShape(24.dp)
+            )
+            .then(
+                if (glass.liquidGlassEnabled) {
+                    Modifier.drawWithContent {
+                        drawContent()
+                        drawLiquidGlassFrontSpecularOverlay(
+                            density = density,
+                            cornerRadiusPx = 24.dp.toPx(),
+                            isDark = glass.isDark,
+                            rippleOriginX = size.width * 0.5f,
+                            ripplePhase = 0f,
+                            rippleStrength = 0f,
+                            isCircularDroplet = false
+                        )
+                    }
+                } else {
+                    Modifier
+                }
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -940,13 +1033,16 @@ internal fun SwipeFullScreenMediaViewport(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(24.dp)
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp)
                 ) {
-                    CategoryIconBadge(category = item.category, size = 76.dp, iconSize = 38.dp)
+                    CategoryIconBadge(category = item.category, size = 72.dp, iconSize = 36.dp)
                     FormatTagChip(label = item.extension.ifEmpty { item.category.label })
                     Text(
                         text = item.name,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -959,8 +1055,20 @@ internal fun SwipeFullScreenMediaViewport(
                         textAlign = TextAlign.Center
                     )
                     if (isTopCard) {
-                        TextButton(onClick = onOpenFullPreview) {
-                            Text("Open File")
+                        Spacer(modifier = Modifier.height(2.dp))
+                        OutlinedButton(
+                            onClick = onOpenFullPreview,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text(
+                                text = "Open File",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                 }
@@ -985,15 +1093,15 @@ internal fun SwipeFullScreenMediaViewport(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.42f),
-                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.18f)),
-                    modifier = Modifier.size(32.dp)
+                    color = if (glass.isDark) Color.Black.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.85f),
+                    border = BorderStroke(0.65.dp, if (glass.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)),
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Outlined.OpenInFull,
                             contentDescription = "Expand fullscreen preview",
-                            tint = Color.White.copy(alpha = 0.90f),
+                            tint = if (glass.isDark) Color.White.copy(alpha = 0.90f) else MaterialTheme.colorScheme.onBackground,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -1008,17 +1116,17 @@ internal fun SwipeFullScreenMediaViewport(
                     .align(Alignment.TopStart)
                     .padding(14.dp)
                     .alpha(keepAlpha)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(AccentSuccess.copy(alpha = 0.22f))
-                    .border(1.5.dp, AccentSuccess, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AccentSuccess.copy(alpha = 0.16f))
+                    .border(1.dp, AccentSuccess.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, tint = AccentSuccess, modifier = Modifier.size(18.dp))
-                    Text("KEEP", color = AccentSuccess, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Rounded.Check, contentDescription = null, tint = AccentSuccess, modifier = Modifier.size(16.dp))
+                    Text("KEEP", color = AccentSuccess, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -1030,17 +1138,17 @@ internal fun SwipeFullScreenMediaViewport(
                     .align(Alignment.TopEnd)
                     .padding(top = 14.dp, end = 54.dp)
                     .alpha(deleteAlpha)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(AccentDanger.copy(alpha = 0.22f))
-                    .border(1.5.dp, AccentDanger, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AccentDanger.copy(alpha = 0.16f))
+                    .border(1.dp, AccentDanger.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = AccentDanger, modifier = Modifier.size(18.dp))
-                    Text("DELETE", color = AccentDanger, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = AccentDanger, modifier = Modifier.size(16.dp))
+                    Text("DELETE", color = AccentDanger, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -1342,17 +1450,17 @@ private fun InlineAudioPreviewRedesigned(item: FileItem, isActive: Boolean) {
     ) {
         Box(
             modifier = Modifier
-                .size(104.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
-                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f), RoundedCornerShape(28.dp)),
+                .size(96.dp)
+                .clip(RoundedCornerShape(26.dp))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                .border(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), RoundedCornerShape(26.dp)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Outlined.AudioFile,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(50.dp)
+                modifier = Modifier.size(46.dp)
             )
         }
         if (item.extension.isNotEmpty()) {
@@ -1510,6 +1618,12 @@ internal fun SwipeFileMetadataFooter(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassTokens.current
+    val primary = MaterialTheme.colorScheme.primary
+    val badgeBg = primary.copy(alpha = if (glass.isDark) 0.14f else 0.10f)
+    val badgeBorder = primary.copy(alpha = if (glass.isDark) 0.30f else 0.26f)
+    val lockBg = primary.copy(alpha = if (glass.isDark) 0.12f else 0.09f)
+    val lockBorder = primary.copy(alpha = if (glass.isDark) 0.34f else 0.30f)
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -1530,8 +1644,9 @@ internal fun SwipeFileMetadataFooter(
             Text(
                 text = item.name,
                 style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium
+                    fontSize = 16.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.25).sp
                 ),
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
@@ -1548,21 +1663,18 @@ internal fun SwipeFileMetadataFooter(
                 if (item.extension.isNotEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = if (glass.isDark) Color(0xFF1D2430) else MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                        border = BorderStroke(
-                            0.75.dp,
-                            if (glass.isDark) Color(0xFF334155) else MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
-                        )
+                        color = badgeBg,
+                        border = BorderStroke(0.6.dp, badgeBorder)
                     ) {
                         Text(
                             text = item.extension.uppercase(),
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.5.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.3.sp
+                                letterSpacing = 0.4.sp
                             ),
-                            color = if (glass.isDark) Color(0xFF8AB4F8) else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            color = primary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
@@ -1571,14 +1683,15 @@ internal fun SwipeFileMetadataFooter(
                         text = FileFormatUtils.formatBytes(item.sizeBytes),
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            fontFeatureSettings = "tnum"
                         ),
-                        color = if (glass.isDark) Color(0xFF8AB4F8) else MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 if (showMetadata) {
                     if (showFileSize) {
-                        Text("•", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                        Text("·", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
                     }
                     Text(
                         text = FileFormatUtils.formatDate(item.lastModifiedMillis),
@@ -1586,7 +1699,7 @@ internal fun SwipeFileMetadataFooter(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (item.resolutionLabel.isNotEmpty()) {
-                        Text("•", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                        Text("·", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
                         Text(
                             text = item.resolutionLabel,
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
@@ -1594,10 +1707,13 @@ internal fun SwipeFileMetadataFooter(
                         )
                     }
                     if (item.durationMillis > 0L) {
-                        Text("•", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+                        Text("·", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
                         Text(
                             text = FileFormatUtils.formatDuration(item.durationMillis),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 12.sp,
+                                fontFeatureSettings = "tnum"
+                            ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -1611,13 +1727,13 @@ internal fun SwipeFileMetadataFooter(
                 Icon(
                     imageVector = Icons.Outlined.Folder,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp)
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    modifier = Modifier.size(13.5.dp)
                 )
                 Text(
                     text = item.bucketName ?: item.path?.substringBeforeLast('/')?.substringAfterLast('/')
                         ?: item.source.name.replace('_', ' '),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1639,27 +1755,24 @@ internal fun SwipeFileMetadataFooter(
         ) {
             Surface(
                 shape = RoundedCornerShape(50),
-                color = if (glass.isDark) Color(0xFF14181F) else MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                border = BorderStroke(
-                    1.dp,
-                    if (glass.isDark) Color(0xFF334155) else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                )
+                color = lockBg,
+                border = BorderStroke(0.75.dp, lockBorder)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Lock,
                         contentDescription = "Lock to Private Vault",
-                        tint = if (glass.isDark) Color(0xFF8AB4F8) else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
+                        tint = primary,
+                        modifier = Modifier.size(15.dp)
                     )
                     Text(
                         text = "Lock",
                         style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium
                         ),
                         color = MaterialTheme.colorScheme.onBackground
@@ -1682,24 +1795,62 @@ internal fun SwipeFloatingActionBar(
     modifier: Modifier = Modifier
 ) {
     val glass = LocalGlassTokens.current
-    val barBg = if (glass.isDark) Color(0xFF111418).copy(alpha = 0.94f) else glass.glassSurfaceElevated
-    val barBorder = if (glass.isDark) Color.White.copy(alpha = 0.09f) else glass.glassBorder
-    val neutralBg = if (glass.isDark) Color(0xFF1E2228) else MaterialTheme.colorScheme.surfaceVariant
-    val neutralBorder = if (glass.isDark) Color.White.copy(alpha = 0.08f) else glass.glassBorder
+    val density = LocalDensity.current
+    val barBg = when {
+        glass.isAmoled -> Color(0xFF0E1014).copy(alpha = if (glass.liquidGlassEnabled) 0.86f else 0.98f)
+        glass.isDark -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (glass.liquidGlassEnabled) 0.82f else 0.97f)
+        else -> MaterialTheme.colorScheme.surface.copy(alpha = if (glass.liquidGlassEnabled) 0.90f else 0.99f)
+    }
+    val barBorder = if (glass.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.075f)
+    val neutralBg = when {
+        glass.isAmoled -> Color(0xFF1A1D24)
+        glass.isDark -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val neutralBorder = if (glass.isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.06f)
 
     Surface(
-        shape = RoundedCornerShape(36.dp),
+        shape = RoundedCornerShape(32.dp),
         color = barBg,
-        border = BorderStroke(1.dp, barBorder),
-        tonalElevation = if (glass.isAmoled) 0.dp else 4.dp,
+        border = BorderStroke(0.65.dp, barBorder),
+        shadowElevation = if (!glass.isDark) 3.dp else 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp)
+            .then(
+                if (glass.liquidGlassEnabled) {
+                    Modifier.drawWithContent {
+                        drawContent()
+                        drawLiquidGlassPerimeterFallback(
+                            density = density,
+                            cornerRadiusPx = 32.dp.toPx(),
+                            isDark = glass.isDark,
+                            focusX = size.width * 0.5f,
+                            focusMagStrength = 0.25f,
+                            rippleOriginX = size.width * 0.5f,
+                            ripplePhase = 0f,
+                            rippleStrength = 0f,
+                            isCircularDroplet = false
+                        )
+                        drawLiquidGlassFrontSpecularOverlay(
+                            density = density,
+                            cornerRadiusPx = 32.dp.toPx(),
+                            isDark = glass.isDark,
+                            rippleOriginX = size.width * 0.5f,
+                            ripplePhase = 0f,
+                            rippleStrength = 0f,
+                            isCircularDroplet = false
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1712,7 +1863,7 @@ internal fun SwipeFloatingActionBar(
                     tint = if (canUndo) MaterialTheme.colorScheme.onBackground
                     else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
                     visualSize = 48.dp,
-                    iconSize = 21.dp,
+                    iconSize = 20.dp,
                     enabled = canUndo,
                     onClick = onUndo,
                     testTag = "swipe_undo_button"
@@ -1721,11 +1872,12 @@ internal fun SwipeFloatingActionBar(
             ActionCircleButton(
                 icon = Icons.Rounded.Close,
                 contentDescription = "Queue for deletion",
-                containerColor = AccentDanger.copy(alpha = if (glass.isDark) 0.24f else 0.14f),
-                borderColor = AccentDanger.copy(alpha = 0.58f),
+                containerColor = AccentDanger.copy(alpha = if (glass.isDark) 0.14f else 0.10f),
+                borderColor = AccentDanger.copy(alpha = 0.42f),
+                borderWidth = 0.85.dp,
                 tint = AccentDanger,
-                visualSize = 58.dp,
-                iconSize = 26.dp,
+                visualSize = 54.dp,
+                iconSize = 24.dp,
                 onClick = onDelete,
                 testTag = "swipe_delete_button"
             )
@@ -1736,7 +1888,7 @@ internal fun SwipeFloatingActionBar(
                 borderColor = neutralBorder,
                 tint = MaterialTheme.colorScheme.onBackground,
                 visualSize = 48.dp,
-                iconSize = 22.dp,
+                iconSize = 21.dp,
                 onClick = onSkip,
                 testTag = "swipe_skip_button"
             )
@@ -1747,18 +1899,19 @@ internal fun SwipeFloatingActionBar(
                 borderColor = neutralBorder,
                 tint = MaterialTheme.colorScheme.onBackground,
                 visualSize = 48.dp,
-                iconSize = 21.dp,
+                iconSize = 20.dp,
                 onClick = onInfo,
                 testTag = "swipe_info_button"
             )
             ActionCircleButton(
                 icon = Icons.Rounded.Check,
                 contentDescription = "Keep file",
-                containerColor = AccentSuccess.copy(alpha = if (glass.isDark) 0.20f else 0.14f),
-                borderColor = AccentSuccess.copy(alpha = 0.58f),
+                containerColor = AccentSuccess.copy(alpha = if (glass.isDark) 0.14f else 0.10f),
+                borderColor = AccentSuccess.copy(alpha = 0.42f),
+                borderWidth = 0.85.dp,
                 tint = AccentSuccess,
-                visualSize = 58.dp,
-                iconSize = 26.dp,
+                visualSize = 54.dp,
+                iconSize = 24.dp,
                 onClick = onKeep,
                 testTag = "swipe_keep_button"
             )
@@ -1776,13 +1929,14 @@ private fun ActionCircleButton(
     visualSize: Dp,
     iconSize: Dp,
     enabled: Boolean = true,
+    borderWidth: Dp = 0.65.dp,
     onClick: () -> Unit,
     testTag: String
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.89f else 1f,
+        targetValue = if (isPressed && enabled) 0.90f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
@@ -1795,7 +1949,7 @@ private fun ActionCircleButton(
         interactionSource = interactionSource,
         shape = CircleShape,
         color = containerColor,
-        border = BorderStroke(1.25.dp, borderColor),
+        border = BorderStroke(borderWidth, borderColor),
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .size(visualSize)

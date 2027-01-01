@@ -89,6 +89,7 @@ fun SlydeFixTheme(
         AccentPreset.BLUE -> ElectricBlue
         AccentPreset.PURPLE -> ElectricViolet
         AccentPreset.PINK -> AccentPink
+        AccentPreset.TITANIUM -> TitaniumAccent
     }
     val primaryAmoled = when (accentPreset) {
         AccentPreset.RED -> AccentRed
@@ -98,6 +99,7 @@ fun SlydeFixTheme(
         AccentPreset.BLUE -> AmoledAccent
         AccentPreset.PURPLE -> ElectricViolet
         AccentPreset.PINK -> AccentPink
+        AccentPreset.TITANIUM -> TitaniumAccent
     }
     val primaryLight = when (accentPreset) {
         AccentPreset.RED -> AccentRedDeep
@@ -107,6 +109,7 @@ fun SlydeFixTheme(
         AccentPreset.BLUE -> ElectricBlueDeep
         AccentPreset.PURPLE -> ElectricVioletDeep
         AccentPreset.PINK -> AccentPinkDeep
+        AccentPreset.TITANIUM -> TitaniumAccentDeep
     }
     val onPrimaryDark = Color(0xFF05080D)
 

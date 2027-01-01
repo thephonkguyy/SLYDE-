@@ -55,7 +55,8 @@ enum class AccentPreset(val label: String) {
     CYAN("Cyan"),
     BLUE("Blue"),
     PURPLE("Purple"),
-    PINK("Pink")
+    PINK("Pink"),
+    TITANIUM("Titanium")
 }
 
 enum class GlassIntensity(val label: String) {

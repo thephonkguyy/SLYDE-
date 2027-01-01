@@ -102,7 +102,7 @@ class PreferencesManager(private val context: Context) {
             accentPreset = prefs[Keys.ACCENT_PRESET]?.let { saved ->
                 when (saved) {
                     "VIOLET" -> AccentPreset.PURPLE
-                    "TITANIUM" -> AccentPreset.CYAN
+                    "TITANIUM" -> AccentPreset.TITANIUM
                     else -> runCatching { AccentPreset.valueOf(saved) }.getOrNull()
                 }
             } ?: AccentPreset.BLUE,

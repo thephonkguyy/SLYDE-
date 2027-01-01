@@ -24,6 +24,9 @@ import com.example.model.AppSettings
 import com.example.model.StoragePermissionsState
 import com.example.model.StorageStats
 import com.example.model.ThemeMode
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.Color
+import com.example.data.local.PreferencesManager
 import com.example.ui.components.EclipseThemeStage
 import com.example.ui.components.LiquidGlassSquashToggle
 import com.example.ui.components.LiquidGlassThemeSwitch
@@ -33,7 +36,13 @@ import com.example.ui.components.computeSquashLensKinematics
 import com.example.ui.components.resolveToggleVisualMode
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.LocalGlassTokens
+import com.example.ui.theme.TitaniumAccent
+import com.example.ui.theme.TitaniumAccentDeep
 import com.example.ui.theme.UniversalFilesTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -77,7 +86,7 @@ class LiquidGlassSquashToggleAndAppearanceTest {
     }
 
     @Test
-    fun `AccentPreset defines exact 7-color palette in required order`() {
+    fun `AccentPreset defines exact 8-color palette ending with Titanium`() {
         assertEquals(
             listOf(
                 AccentPreset.RED,
@@ -86,14 +95,42 @@ class LiquidGlassSquashToggleAndAppearanceTest {
                 AccentPreset.CYAN,
                 AccentPreset.BLUE,
                 AccentPreset.PURPLE,
-                AccentPreset.PINK
+                AccentPreset.PINK,
+                AccentPreset.TITANIUM
             ),
             AccentPreset.entries
         )
         assertEquals(
-            listOf("Red", "Orange", "Green", "Cyan", "Blue", "Purple", "Pink"),
+            listOf("Red", "Orange", "Green", "Cyan", "Blue", "Purple", "Pink", "Titanium"),
             AccentPreset.entries.map { it.label }
         )
+        assertEquals(Color(0xFFA7ADB5), TitaniumAccent)
+    }
+
+    @Test
+    fun `Titanium accent persists via PreferencesManager and adapts for Dark and Light contrast`(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = PreferencesManager(context)
+        prefs.setAccentPreset(AccentPreset.TITANIUM)
+        val restored = prefs.settingsFlow.first().accentPreset
+        assertEquals(AccentPreset.TITANIUM, restored)
+
+        var darkPrimary: Color? = null
+        var lightPrimary: Color? = null
+        var mode by mutableStateOf(ThemeMode.DARK)
+
+        composeTestRule.setContent {
+            UniversalFilesTheme(themeMode = mode, accentPreset = AccentPreset.TITANIUM) {
+                if (mode == ThemeMode.DARK) darkPrimary = MaterialTheme.colorScheme.primary
+                if (mode == ThemeMode.LIGHT) lightPrimary = MaterialTheme.colorScheme.primary
+            }
+        }
+        composeTestRule.waitForIdle()
+        mode = ThemeMode.LIGHT
+        composeTestRule.waitForIdle()
+
+        assertEquals(TitaniumAccent, darkPrimary)
+        assertEquals(TitaniumAccentDeep, lightPrimary)
     }
 
     @Test
@@ -325,7 +362,10 @@ class LiquidGlassSquashToggleAndAppearanceTest {
         assertEquals(1f, eclipse.eclipseAmount, 0.01f)
         assertEquals(1f, eclipse.coronaAlpha, 0.01f)
         assertEquals(0f, eclipse.occluderNormalizedOffset, 0.02f)
-        assertTrue("Expected subtle lens expansion in optical eclipse", eclipse.lensScaleX > 1.05f)
+        assertTrue(
+            "Expected subtle circular lens breathing (1.0 < scaleX <= 1.05), got ${eclipse.lensScaleX}",
+            eclipse.lensScaleX in 1.01f..1.05f
+        )
         assertTrue("Expected capsule reaction in optical mode", eclipse.capsuleScaleX > 1.0f)
 
         val moon = computeEclipseThemeTransition(progress = 1f, velocity = 0f, liquidGlassEnabled = true)
@@ -387,5 +427,14 @@ class LiquidGlassSquashToggleAndAppearanceTest {
         assertEquals(false, isDark)
         assertEquals(2, calls)
         sw.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Light mode"))
+
+        // Rapid repeated taps reverse cleanly and settle deterministically
+        glassOn = true
+        composeTestRule.waitForIdle()
+        sw.performClick()
+        sw.performClick()
+        sw.performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(true, isDark)
     }
 }

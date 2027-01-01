@@ -710,7 +710,7 @@ private fun SwipePreviewStage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 42.dp),
+                .padding(horizontal = 36.dp),
             contentAlignment = Alignment.Center
         ) {
             // LAYER 1 (Bottom): Next item preview (underneath current card)
@@ -893,10 +893,10 @@ private fun CleanupSummaryView(
     ) {
         Box(
             modifier = Modifier
-                .size(76.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(AccentSuccess.copy(alpha = 0.14f))
-                .border(1.5.dp, AccentSuccess.copy(alpha = 0.35f), RoundedCornerShape(24.dp)),
+                .size(72.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(AccentSuccess.copy(alpha = 0.12f))
+                .border(0.75.dp, AccentSuccess.copy(alpha = 0.28f), RoundedCornerShape(22.dp)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
