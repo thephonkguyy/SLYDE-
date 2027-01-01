@@ -104,6 +104,7 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -123,6 +124,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.navigation.BottomNavTab
 import com.example.ui.theme.LocalGlassTokens
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.exp
@@ -428,6 +434,18 @@ class BackdropLayerState {
     @Volatile
     var isRecording: Boolean = false
 
+    // Non-Snapshot pulse emitted when the backdrop redraws so Android 10–11 cropped-strip
+    // capture refreshes cleanly without triggering Compose Snapshot writes during draw.
+    private val _contentUpdatedFlow = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val contentUpdatedFlow: SharedFlow<Unit> = _contentUpdatedFlow.asSharedFlow()
+
+    fun notifyContentUpdated() {
+        _contentUpdatedFlow.tryEmit(Unit)
+    }
+
     fun reset() {
         isReady = false
         isRecording = false
@@ -723,15 +741,19 @@ private fun SelectionLensDisc(
     onAgslRuntimeFailure: (() -> Unit)? = null,
     navContentLayer: GraphicsLayer? = null,
     navContentState: BackdropLayerState? = null,
+    backdropSnapshot: LiquidBackdropSnapshot? = null,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
     var discSize by remember { mutableStateOf(IntSize.Zero) }
+    val discMeshScratch = remember { BitmapMeshOpticsScratch(cols = 10, rows = 8) }
 
     val supportsLiveBackdrop = backdropLayer != null &&
         (effectiveTier == LiquidGlassRenderTier.AGSL_SHADER ||
             effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR) &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val useBitmapOptics = effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP
+    val hasActiveLiveBackdrop = supportsLiveBackdrop || (useBitmapOptics && backdropSnapshot != null)
     val useAgslShader = effectiveTier == LiquidGlassRenderTier.AGSL_SHADER &&
         supportsLiveBackdrop &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -958,11 +980,33 @@ private fun SelectionLensDisc(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawBehind {
+                        if (useBitmapOptics && backdropSnapshot != null && hasInnerContainerPositioned()) {
+                            drawRect(color = backdropBaseColor)
+                            val containerOrigin = innerContainerOriginInRoot()
+                            val clampedX = clampedXProvider().safeFinite(0f)
+                            val discOrigin = Offset(
+                                x = containerOrigin.x + clampedX,
+                                y = containerOrigin.y + innerPadTopPx
+                            )
+                            drawRefractedBackdropMesh(
+                                snapshot = backdropSnapshot,
+                                surfaceOriginInRoot = discOrigin,
+                                scratch = discMeshScratch,
+                                magnification = 1.095f,
+                                meniscusRefractPx = with(density) { 5.5.dp.toPx() }.safeFinite(5.5f),
+                                chromaPx = with(density) { 1.4.dp.toPx() }.safeFinite(1.4f),
+                                focusXFraction = 0.5f,
+                                focusStrength = if (isDirectDragging) 0.90f else 0.45f,
+                                motionSpeed = motionSpeedProvider().safeFinite(0f).coerceIn(0f, 1f),
+                                isCircular = true,
+                                rimBandPx = with(density) { 9.dp.toPx() }.safeFinite(9f)
+                            )
+                        }
                         drawSelectionDiscBodyFallback(
                             isDark = isDark,
                             liquidAccent = liquidAccent,
                             isDirectDragging = isDirectDragging,
-                            hasLiveBlurBackdrop = supportsLiveBackdrop
+                            hasLiveBlurBackdrop = hasActiveLiveBackdrop
                         )
                     }
             )
@@ -1128,17 +1172,25 @@ private fun LiquidGlassBackdropLayer(
     effectiveTier: LiquidGlassRenderTier = LiquidGlassCapabilities.detect().tier,
     modifier: Modifier = Modifier,
     isCircularDroplet: Boolean = false,
-    accentWashColor: Color? = null
+    accentWashColor: Color? = null,
+    backdropSnapshot: LiquidBackdropSnapshot? = null
 ) {
     val density = LocalDensity.current
     var surfaceSize by remember { mutableStateOf(IntSize.Zero) }
     var surfaceOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var hasSurfacePositioned by remember { mutableStateOf(false) }
+    val meshScratch = remember(isCircularDroplet) {
+        BitmapMeshOpticsScratch(
+            cols = if (isCircularDroplet) 10 else 14,
+            rows = if (isCircularDroplet) 8 else 6
+        )
+    }
 
     val supportsLiveBackdrop = backdropLayer != null &&
         (effectiveTier == LiquidGlassRenderTier.AGSL_SHADER ||
             effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR) &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val useBitmapOptics = effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP
     val useAgslShader = effectiveTier == LiquidGlassRenderTier.AGSL_SHADER &&
         supportsLiveBackdrop &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -1279,6 +1331,37 @@ private fun LiquidGlassBackdropLayer(
                         )
                     }
             )
+        } else if (useBitmapOptics && backdropSnapshot != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        drawRect(color = backdropBaseColor)
+                        if (!hasSurfacePositioned) return@drawBehind
+                        val effectiveCorner = minOf(
+                            cornerRadiusPx,
+                            minOf(size.width, size.height) * 0.5f
+                        ).coerceAtLeast(1f)
+                        val focusFrac = if (size.width > 1f) {
+                            (quantizedLens.focusX / size.width).coerceIn(0f, 1f)
+                        } else {
+                            0.5f
+                        }
+                        drawRefractedBackdropMesh(
+                            snapshot = backdropSnapshot,
+                            surfaceOriginInRoot = surfaceOriginInRoot,
+                            scratch = meshScratch,
+                            magnification = if (isCircularDroplet) 1.055f else 1.045f,
+                            meniscusRefractPx = with(density) { (if (isCircularDroplet) 4.8.dp else 4.5.dp).toPx() }.safeFinite(4.5f),
+                            chromaPx = with(density) { 1.3.dp.toPx() }.safeFinite(1.3f),
+                            focusXFraction = focusFrac,
+                            focusStrength = quantizedLens.focusMagStrength.coerceIn(0f, 1f),
+                            isCircular = isCircularDroplet,
+                            cornerRadiusPx = effectiveCorner,
+                            rimBandPx = with(density) { 10.dp.toPx() }.safeFinite(10f)
+                        )
+                    }
+            )
         }
 
         // Layer 2: Crystal-clear transparent dark glass body (calm center, zero interior droplets)
@@ -1338,17 +1421,17 @@ internal fun liquidGlassBorderBrush(isDark: Boolean, isAmoled: Boolean): Brush {
     return if (isDark) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = if (isAmoled) 0.16f else 0.15f),
-                Color.White.copy(alpha = 0.03f),
-                Color.White.copy(alpha = 0.08f)
+                Color.White.copy(alpha = if (isAmoled) 0.36f else 0.34f),
+                Color.White.copy(alpha = 0.08f),
+                Color.White.copy(alpha = 0.20f)
             )
         )
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.44f),
-                Color(0x120F172A),
-                Color.White.copy(alpha = 0.28f)
+                Color.White.copy(alpha = 0.62f),
+                Color(0x160F172A),
+                Color.White.copy(alpha = 0.38f)
             )
         )
     }
@@ -1378,7 +1461,8 @@ fun FloatingCapsuleNavigationBar(
     gestureConfig: CapsuleGestureConfig = CapsuleGestureConfig(),
     backdropLayer: GraphicsLayer? = null,
     backdropOriginInRoot: (() -> Offset)? = null,
-    backdropState: BackdropLayerState? = null
+    backdropState: BackdropLayerState? = null,
+    morphController: LiquidMorphController? = null
 ) {
     if (tabs.isEmpty()) return
 
@@ -1386,18 +1470,56 @@ fun FloatingCapsuleNavigationBar(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val glassCapabilities = remember(liquidGlassEnabled) {
-        LiquidGlassCapabilities.detect(retryIfPreviouslyFailed = liquidGlassEnabled)
+    var gpuInfo by remember { mutableStateOf(LiquidGlassGpuProbe.currentInfo()) }
+    LaunchedEffect(liquidGlassEnabled) {
+        if (liquidGlassEnabled && gpuInfo == null) {
+            gpuInfo = LiquidGlassGpuProbe.probeOnceAsync()
+        }
+    }
+    val glassCapabilities = remember(liquidGlassEnabled, gpuInfo) {
+        LiquidGlassCapabilities.detect(
+            gpuInfo = gpuInfo,
+            retryIfPreviouslyFailed = liquidGlassEnabled
+        )
     }
     var runtimeAgslFailed by remember(liquidGlassEnabled) { mutableStateOf(false) }
+    val stripCapturer = remember { LiquidBackdropStripCapturer() }
     val effectiveBackdropLayer = if (liquidGlassEnabled) backdropLayer else null
     val effectiveTier = LiquidGlassCapabilities.resolveEffectiveTier(
         baseTier = glassCapabilities.tier,
         hasLiveBackdrop = effectiveBackdropLayer != null,
-        runtimeAgslFailed = runtimeAgslFailed
+        runtimeAgslFailed = runtimeAgslFailed,
+        bitmapCaptureFailed = stripCapturer.captureFailed
     )
+    val stripLayer = if (liquidGlassEnabled && effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP) {
+        rememberGraphicsLayer()
+    } else {
+        null
+    }
+    val activeBitmapSnapshot = if (effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP) {
+        stripCapturer.snapshot
+    } else {
+        null
+    }
     val isAgslActiveTier = effectiveTier == LiquidGlassRenderTier.AGSL_SHADER
     val effectiveLiquidMotion = liquidGlassEnabled && animationsEnabled
+
+    // Shared scroll-triggered liquid-morph state (0f = expanded 5-tab pill, 1f = Home + Swipe droplets)
+    val morphProgressProvider: () -> Float = remember(morphController) {
+        { morphController?.progress ?: 0f }
+    }
+    val morphEnergyProvider: () -> Float = remember(morphController) {
+        { morphController?.motionEnergy ?: 0f }
+    }
+    val isMorphing = morphController?.isMorphing == true
+    val isCompressedInteractive = morphController?.isCompressedInteractive == true
+    val morphConfig = morphController?.config ?: remember { LiquidMorphConfig() }
+    val morphArcHeightPx = with(density) { morphConfig.arcHeightDp.dp.toPx() }
+    val navGapPx = with(density) { 10.dp.toPx() }
+    val swipeSizePx = with(density) { SWIPE_CLEAR_SIZE.toPx() }
+    val capsuleHeightPx = with(density) { CAPSULE_HEIGHT.toPx() }
+    val swipeRadiusPx = swipeSizePx * 0.5f
+    val compressedTouchPadPx = with(density) { 6.dp.toPx() }
 
     val clampedSelected = selectedIndex.coerceIn(0, tabs.lastIndex)
     val latestSelectedIndex by rememberUpdatedState(clampedSelected)
@@ -1501,14 +1623,15 @@ fun FloatingCapsuleNavigationBar(
     }
     val hasLiveBlur = effectiveBackdropLayer != null &&
         (effectiveTier == LiquidGlassRenderTier.AGSL_SHADER ||
-            effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR)
+            effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR ||
+            (effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP && activeBitmapSnapshot != null))
     val primaryColor = MaterialTheme.colorScheme.primary
     val liquidAccent = remember(primaryColor, isDark) {
         resolveLiquidAccent(primaryColor, isDark)
     }
 
     // Transparent optical glass when Liquid Glass is ON; clean solid surface when OFF (Normal Mode).
-    // Canvas optical fallback (API 24–30) stays genuinely translucent rather than opaque.
+    // Fallback tiers (API 24–30 without captured strip) stay genuinely luminous & translucent.
     val capsuleFill = when {
         !liquidGlassEnabled && glass.isAmoled -> Color(0xF511141B)
         !liquidGlassEnabled && isDark -> Color(0xF5161B24)
@@ -1516,9 +1639,9 @@ fun FloatingCapsuleNavigationBar(
         hasLiveBlur && glass.isAmoled -> Color(0x38080B12)
         hasLiveBlur && isDark -> Color(0x2E0B1018)
         hasLiveBlur -> Color(0x4CF1F5FA)
-        glass.isAmoled -> Color(0x8E090D15)
-        isDark -> Color(0x800E131C)
-        else -> Color(0xA6F1F5FA)
+        glass.isAmoled -> Color(0x4E090D15)
+        isDark -> Color(0x460E1520)
+        else -> Color(0x6EF1F5FA)
     }
     val capsuleBorderBrush = remember(isDark, glass.isAmoled) {
         liquidGlassBorderBrush(isDark = isDark, isAmoled = glass.isAmoled)
@@ -1593,9 +1716,118 @@ fun FloatingCapsuleNavigationBar(
         }
     }
 
-    // Track inner container root position so SelectionLensDisc samples the live backdrop pixel-exact with zero lag
+    // Track inner container root position & full Row geometry for pixel-exact backdrop & liquid morph math
+    var rowOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var rowSize by remember { mutableStateOf(IntSize.Zero) }
     var innerContainerOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var hasInnerContainerPositioned by remember { mutableStateOf(false) }
+    var measuredCapsuleWidthPx by remember { mutableFloatStateOf(0f) }
+    var measuredCapsuleHeightPx by remember { mutableFloatStateOf(capsuleHeightPx) }
+    var measuredRowWidthPx by remember { mutableFloatStateOf(0f) }
+    val rowCapturePaddingPx = with(density) { 12.dp.toPx() }
+    val layoutDirection = LocalLayoutDirection.current
+    val stripLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(stripCapturer, liquidGlassEnabled, stripLifecycleOwner) {
+        if (!liquidGlassEnabled) {
+            stripCapturer.reset()
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                stripCapturer.reset()
+            }
+        }
+        stripLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            stripLifecycleOwner.lifecycle.removeObserver(observer)
+            stripCapturer.reset()
+        }
+    }
+    LaunchedEffect(
+        liquidGlassEnabled,
+        effectiveTier,
+        effectiveBackdropLayer,
+        backdropState,
+        stripLayer,
+        rowOriginInRoot,
+        rowSize,
+        density,
+        layoutDirection
+    ) {
+        if (!liquidGlassEnabled ||
+            effectiveTier != LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP ||
+            effectiveBackdropLayer == null ||
+            backdropState == null ||
+            stripLayer == null ||
+            rowSize.width <= 0 ||
+            rowSize.height <= 0
+        ) {
+            return@LaunchedEffect
+        }
+        val captureNow: suspend (Boolean) -> Unit = { force ->
+            val srcOrigin = backdropOriginInRoot?.invoke() ?: Offset.Zero
+            if (srcOrigin.isSpecified) {
+                stripCapturer.captureStripIfNeeded(
+                    sourceLayer = effectiveBackdropLayer,
+                    sourceState = backdropState,
+                    sourceOriginInRoot = srcOrigin,
+                    stripLayer = stripLayer,
+                    stripTopInRoot = rowOriginInRoot.y - rowCapturePaddingPx,
+                    stripLeftInRoot = rowOriginInRoot.x - rowCapturePaddingPx,
+                    stripWidthPx = rowSize.width + rowCapturePaddingPx * 2f,
+                    stripHeightPx = rowSize.height + rowCapturePaddingPx * 2f,
+                    density = density,
+                    layoutDirection = layoutDirection,
+                    force = force
+                )
+            }
+        }
+        if (backdropState.isReady) {
+            captureNow(true)
+        }
+        var trailingJob: Job? = null
+        backdropState.contentUpdatedFlow.collect {
+            captureNow(false)
+            trailingJob?.cancel()
+            trailingJob = launch {
+                delay(32L)
+                captureNow(false)
+            }
+        }
+    }
+    val measuredTabCentersInRowPx = remember(tabs.size) {
+        mutableStateListOf<Float>().apply { repeat(tabs.size) { add(0f) } }
+    }
+    var tabCentersVersion by remember(tabs.size) { mutableIntStateOf(0) }
+    val effectiveMorphGeometry = remember(
+        measuredRowWidthPx,
+        measuredCapsuleWidthPx,
+        measuredCapsuleHeightPx,
+        navGapPx,
+        swipeRadiusPx,
+        innerPaddingPx,
+        tabs.size,
+        tabCentersVersion
+    ) {
+        val capW = measuredCapsuleWidthPx.coerceAtLeast(1f)
+        val capH = measuredCapsuleHeightPx.coerceAtLeast(capsuleHeightPx)
+        val rowW = measuredRowWidthPx.coerceAtLeast(capW + navGapPx + swipeRadiusPx * 2f)
+        val fallbackSlot = ((capW - innerPaddingPx * 2f).coerceAtLeast(1f)) / tabs.size.coerceAtLeast(1)
+        val centers = List(tabs.size) { idx ->
+            val measured = measuredTabCentersInRowPx[idx]
+            if (measured > 0f) measured else innerPaddingPx + (idx + 0.5f) * fallbackSlot
+        }
+        LiquidMorphRowGeometry(
+            rowWidthPx = rowW,
+            capsuleLeftPx = 0f,
+            capsuleRightPx = capW,
+            capsuleHeightPx = capH,
+            swipeCenterX = capW + navGapPx + swipeRadiusPx,
+            swipeRadiusPx = swipeRadiusPx,
+            tabCentersInRowPx = centers
+        )
+    }
+    val latestMorphGeometry by rememberUpdatedState(effectiveMorphGeometry)
+    val latestIsCompressedInteractive by rememberUpdatedState(isCompressedInteractive)
 
     Box(
         modifier = modifier
@@ -1608,75 +1840,129 @@ fun FloatingCapsuleNavigationBar(
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .widthIn(max = 520.dp)
-                .fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Compact Floating Liquid Glass Pill Navigation Bar (quiet foundation behind the centerpiece lens disc)
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(CAPSULE_HEIGHT)
-                    .shadow(
-                        elevation = if (liquidGlassEnabled) 10.dp else 4.dp,
-                        shape = capsuleShape,
-                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.48f else 0.12f),
-                        spotColor = Color.Black.copy(alpha = if (isDark) 0.40f else 0.10f)
-                    )
-                    .clip(capsuleShape)
-                    .then(
-                        if (liquidGlassEnabled) {
-                            Modifier.border(
-                                width = 0.5.dp,
-                                brush = capsuleBorderBrush,
-                                shape = capsuleShape
-                            )
-                        } else {
-                            Modifier
-                                .background(capsuleFill, capsuleShape)
-                                .border(
-                                    width = 0.75.dp,
-                                    color = glass.glassBorder,
-                                    shape = capsuleShape
-                                )
-                        }
-                    )
-                    .testTag("floating_nav_capsule")
-            ) {
-                if (liquidGlassEnabled) {
-                    LiquidGlassBackdropLayer(
-                        shape = capsuleShape,
-                        cornerRadiusPx = capsuleCornerPx,
-                        isDark = isDark,
-                        tintFill = capsuleFill,
-                        backdropBaseColor = backdropBaseColor,
-                        backdropLayer = effectiveBackdropLayer,
-                        backdropState = backdropState,
-                        backdropOriginInRoot = backdropOriginInRoot,
-                        effectiveTier = effectiveTier,
-                        lensStateProvider = { surfaceSize ->
-                            val maxIndX = (innerContainerWidthPx - trackedIndicatorWidthPx).coerceAtLeast(0f)
-                            val clampedX = CapsuleGestureMath.clampIndicatorX(
-                                currentIndicatorX(),
-                                0f,
-                                maxIndX
-                            )
-                            val activeCenterX = innerPaddingPx + clampedX + trackedIndicatorWidthPx * 0.5f
-                            val rp = ripplePhase.value
-                            val activeRipple = if (rp < 0.99f && effectiveLiquidMotion) 1f else 0f
-                            PerimeterLensState(
-                                focusX = activeCenterX,
-                                focusMagStrength = (maxDragLift - 0.55f).coerceIn(0.42f, 0.72f),
-                                rippleOriginX = surfaceSize.width * rippleOriginFraction,
-                                ripplePhase = rp,
-                                rippleStrength = activeRipple
-                            )
-                        }
-                    )
+                .fillMaxWidth()
+                .onGloballyPositioned { coords ->
+                    val pos = coords.positionInRoot()
+                    if (rowOriginInRoot != pos) {
+                        rowOriginInRoot = pos
+                    }
                 }
+                .onSizeChanged { sz ->
+                    if (rowSize != sz) {
+                        rowSize = sz
+                    }
+                    val w = sz.width.toFloat()
+                    if (w > 0f && measuredRowWidthPx != w) {
+                        measuredRowWidthPx = w
+                    }
+                }
+        ) {
+            // Unified liquid-morph outer glass contour (active strictly while morphProgress > 0.001f)
+            if (isMorphing && measuredCapsuleWidthPx > 1f) {
+                LiquidMorphGlassSurface(
+                    geometry = effectiveMorphGeometry,
+                    progressProvider = morphProgressProvider,
+                    motionEnergyProvider = morphEnergyProvider,
+                    liquidGlassEnabled = liquidGlassEnabled,
+                    isDark = isDark,
+                    isAmoled = glass.isAmoled,
+                    tintFill = capsuleFill,
+                    borderColor = glass.glassBorder,
+                    backdropBaseColor = backdropBaseColor,
+                    liquidAccent = liquidAccent,
+                    backdropLayer = effectiveBackdropLayer,
+                    backdropState = backdropState,
+                    backdropOriginInRoot = backdropOriginInRoot,
+                    effectiveTier = effectiveTier,
+                    backdropSnapshot = activeBitmapSnapshot,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Compact Floating Liquid Glass Pill Navigation Bar (quiet foundation behind the centerpiece lens disc)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(CAPSULE_HEIGHT)
+                        .onSizeChanged { sz ->
+                            val w = sz.width.toFloat()
+                            val h = sz.height.toFloat()
+                            if (w > 0f && measuredCapsuleWidthPx != w) measuredCapsuleWidthPx = w
+                            if (h > 0f && measuredCapsuleHeightPx != h) measuredCapsuleHeightPx = h
+                        }
+                        .then(
+                            if (!isMorphing) {
+                                Modifier
+                                    .shadow(
+                                        elevation = if (liquidGlassEnabled) 10.dp else 4.dp,
+                                        shape = capsuleShape,
+                                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.48f else 0.12f),
+                                        spotColor = Color.Black.copy(alpha = if (isDark) 0.40f else 0.10f)
+                                    )
+                                    .clip(capsuleShape)
+                                    .then(
+                                        if (liquidGlassEnabled) {
+                                            Modifier.border(
+                                                width = 0.5.dp,
+                                                brush = capsuleBorderBrush,
+                                                shape = capsuleShape
+                                            )
+                                        } else {
+                                            Modifier
+                                                .background(capsuleFill, capsuleShape)
+                                                .border(
+                                                    width = 0.75.dp,
+                                                    color = glass.glassBorder,
+                                                    shape = capsuleShape
+                                                )
+                                        }
+                                    )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .testTag("floating_nav_capsule")
+                ) {
+                    if (liquidGlassEnabled && !isMorphing) {
+                        LiquidGlassBackdropLayer(
+                            shape = capsuleShape,
+                            cornerRadiusPx = capsuleCornerPx,
+                            isDark = isDark,
+                            tintFill = capsuleFill,
+                            backdropBaseColor = backdropBaseColor,
+                            backdropLayer = effectiveBackdropLayer,
+                            backdropState = backdropState,
+                            backdropOriginInRoot = backdropOriginInRoot,
+                            effectiveTier = effectiveTier,
+                            backdropSnapshot = activeBitmapSnapshot,
+                            lensStateProvider = { surfaceSize ->
+                                val maxIndX = (innerContainerWidthPx - trackedIndicatorWidthPx).coerceAtLeast(0f)
+                                val clampedX = CapsuleGestureMath.clampIndicatorX(
+                                    currentIndicatorX(),
+                                    0f,
+                                    maxIndX
+                                )
+                                val activeCenterX = innerPaddingPx + clampedX + trackedIndicatorWidthPx * 0.5f
+                                val rp = ripplePhase.value
+                                val activeRipple = if (rp < 0.99f && effectiveLiquidMotion) 1f else 0f
+                                PerimeterLensState(
+                                    focusX = activeCenterX,
+                                    focusMagStrength = (maxDragLift - 0.55f).coerceIn(0.42f, 0.72f),
+                                    rippleOriginX = surfaceSize.width * rippleOriginFraction,
+                                    ripplePhase = rp,
+                                    rippleStrength = activeRipple
+                                )
+                            }
+                        )
+                    }
 
                 BoxWithConstraints(
                     modifier = Modifier
@@ -1792,6 +2078,42 @@ fun FloatingCapsuleNavigationBar(
                             .pointerInput(tabs.size, gestureConfig) {
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
+                                    // When morphed/compressed, ONLY the stationary Home droplet accepts touches.
+                                    // Absorbed tabs and the empty gap pass touches cleanly through to content below.
+                                    if (latestIsCompressedInteractive) {
+                                        val hit = LiquidMorphMath.hitTestCompressedAnchor(
+                                            x = down.position.x + innerPaddingPx,
+                                            y = down.position.y + innerPaddingPx,
+                                            geometry = latestMorphGeometry,
+                                            touchPaddingPx = compressedTouchPadPx
+                                        )
+                                        if (hit != CompressedAnchorHit.HOME) {
+                                            return@awaitEachGesture
+                                        }
+                                        down.consume()
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!change.pressed) {
+                                                val releaseHit = LiquidMorphMath.hitTestCompressedAnchor(
+                                                    x = change.position.x + innerPaddingPx,
+                                                    y = change.position.y + innerPaddingPx,
+                                                    geometry = latestMorphGeometry,
+                                                    touchPaddingPx = compressedTouchPadPx
+                                                )
+                                                if (releaseHit == CompressedAnchorHit.HOME) {
+                                                    if (latestHapticsEnabled) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                    morphController?.animateToExpanded()
+                                                    latestOnTabSelected(tabs[0])
+                                                }
+                                                break
+                                            }
+                                        }
+                                        return@awaitEachGesture
+                                    }
+
                                     val boundsNow = latestBounds
                                     val indWidthNow = latestIndicatorWidthPx
                                     val maxXNow = latestMaxIndicatorX
@@ -2088,6 +2410,7 @@ fun FloatingCapsuleNavigationBar(
                                             minIndicatorX,
                                             maxIndicatorX
                                         )
+                                        alpha = 1f - LiquidMorphMath.smoothstep(0f, 0.30f, morphProgressProvider())
                                     }
                                     .clip(CircleShape)
                                     .background(primaryColor.copy(alpha = if (isDark) 0.16f else 0.12f))
@@ -2098,7 +2421,7 @@ fun FloatingCapsuleNavigationBar(
                         // On RenderEffect/Canvas fallback tiers (API 24–32, software canvas, or AGSL failure),
                         // render the translucent/blurred+magnified disc BODY under the Row so active icons
                         // stay razor-sharp and are NEVER covered by an opaque backdrop sample.
-                        if (liquidGlassEnabled && !useAgslCutoutPath) {
+                        if (liquidGlassEnabled && !useAgslCutoutPath && !isMorphing) {
                             SelectionLensDisc(
                                 indicatorWidthDp = indicatorWidthDp,
                                 isDark = isDark,
@@ -2122,18 +2445,21 @@ fun FloatingCapsuleNavigationBar(
                                 lensRimAlpha = lensRimAlpha,
                                 effectiveTier = effectiveTier,
                                 isUnderRowFallback = true,
-                                onAgslRuntimeFailure = { runtimeAgslFailed = true }
+                                onAgslRuntimeFailure = { runtimeAgslFailed = true },
+                                backdropSnapshot = activeBitmapSnapshot
                             )
                         }
 
                         // Five destinations rendered cleanly. In Liquid Glass Mode on API 33+ AGSL,
                         // the Row is recorded into navContentLayer and clipped out under the moving
                         // lens disc so the exact icon & label pixels refract sharply through the lens.
+                        // While morphing, skip the capsule-bounded cutout so Explorer & Settings flow
+                        // unclipped across the gap into the separate Swipe button.
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(
-                                    if (useAgslCutoutPath && navContentLayer != null) {
+                                    if (useAgslCutoutPath && navContentLayer != null && !isMorphing) {
                                         Modifier.drawWithContent {
                                             val canRecord = !navContentLayer.isReleased &&
                                                 !navContentState.isRecording &&
@@ -2242,6 +2568,8 @@ fun FloatingCapsuleNavigationBar(
                                 val tabCenterX = effectiveBounds[index].leftPx +
                                     effectiveBounds[index].widthPx * 0.5f
 
+                                val isAbsorbedByMorph = isCompressedInteractive && index != 0
+
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center,
@@ -2257,18 +2585,49 @@ fun FloatingCapsuleNavigationBar(
                                             if (measuredTabBounds[index] != measured) {
                                                 measuredTabBounds[index] = measured
                                             }
+                                            val centerInRow = innerPaddingPx + pos.x + coords.size.width * 0.5f
+                                            if (centerInRow > 0f && measuredTabCentersInRowPx[index] != centerInRow) {
+                                                measuredTabCentersInRowPx[index] = centerInRow
+                                                tabCentersVersion++
+                                            }
+                                        }
+                                        .graphicsLayer {
+                                            val mp = morphProgressProvider()
+                                            if (mp > 0.001f) {
+                                                val t = LiquidMorphMath.computeTabTransform(
+                                                    index = index,
+                                                    progress = mp,
+                                                    geometry = latestMorphGeometry,
+                                                    arcHeightPx = morphArcHeightPx,
+                                                    config = morphConfig
+                                                )
+                                                translationX = t.translationX
+                                                translationY = t.translationY
+                                                val s = if (!liquidGlassEnabled && index == 0) 1f else t.scale
+                                                scaleX = s
+                                                scaleY = s
+                                                alpha = t.alpha
+                                            } else {
+                                                translationX = 0f
+                                                translationY = 0f
+                                                scaleX = 1f
+                                                scaleY = 1f
+                                                alpha = 1f
+                                            }
                                         }
                                         .minimumInteractiveComponentSize()
                                         .semantics(mergeDescendants = true) {
                                             selected = isActive
                                             role = Role.Tab
                                             contentDescription = tab.label
-                                            onClick {
-                                                if (latestHapticsEnabled) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (!isAbsorbedByMorph) {
+                                                onClick {
+                                                    if (latestHapticsEnabled) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                    latestOnTabSelected(tab)
+                                                    true
                                                 }
-                                                latestOnTabSelected(tab)
-                                                true
                                             }
                                         }
                                         .padding(horizontal = 2.dp, vertical = 3.dp)
@@ -2281,7 +2640,8 @@ fun FloatingCapsuleNavigationBar(
                                         modifier = Modifier
                                             .size(20.dp)
                                             .graphicsLayer {
-                                                if (effectiveLiquidMotion) {
+                                                val mp = morphProgressProvider()
+                                                if (effectiveLiquidMotion && mp <= 0.001f) {
                                                     val lensCenter = CapsuleGestureMath.clampIndicatorX(
                                                         currentIndicatorX(),
                                                         minIndicatorX,
@@ -2327,7 +2687,8 @@ fun FloatingCapsuleNavigationBar(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.graphicsLayer {
-                                                if (effectiveLiquidMotion) {
+                                                val mp = morphProgressProvider()
+                                                if (effectiveLiquidMotion && mp <= 0.001f) {
                                                     val lensCenter = CapsuleGestureMath.clampIndicatorX(
                                                         currentIndicatorX(),
                                                         minIndicatorX,
@@ -2356,7 +2717,7 @@ fun FloatingCapsuleNavigationBar(
                         // - On API 33+ AGSL: renders over Row with sharp navContentLayer icon refraction.
                         // - On API 24–32 / shader-failure fallback: renders transparent-center water-drop rim
                         //   and Fresnel overlay over Row while the lens body sits cleanly beneath Row.
-                        if (liquidGlassEnabled && useAgslCutoutPath) {
+                        if (liquidGlassEnabled && useAgslCutoutPath && !isMorphing) {
                             SelectionLensDisc(
                                 indicatorWidthDp = indicatorWidthDp,
                                 isDark = isDark,
@@ -2384,7 +2745,7 @@ fun FloatingCapsuleNavigationBar(
                                 navContentLayer = navContentLayer,
                                 navContentState = navContentState
                             )
-                        } else if (liquidGlassEnabled) {
+                        } else if (liquidGlassEnabled && !isMorphing) {
                             SelectionLensDiscFrontOverlay(
                                 indicatorWidthDp = indicatorWidthDp,
                                 isDark = isDark,
@@ -2405,7 +2766,7 @@ fun FloatingCapsuleNavigationBar(
                 }
             }
 
-            // Separate Matching SWIPE CLEANER Floating Button
+            // Separate Matching SWIPE CLEANER Floating Button (stationary right anchor)
             SwipeClearActionButton(
                 hapticFeedbackEnabled = hapticFeedbackEnabled,
                 animationsEnabled = animationsEnabled,
@@ -2416,9 +2777,17 @@ fun FloatingCapsuleNavigationBar(
                 backdropState = backdropState,
                 backdropOriginInRoot = backdropOriginInRoot,
                 effectiveTier = effectiveTier,
-                onClick = onSwipeClearClick
+                backdropSnapshot = activeBitmapSnapshot,
+                isMorphing = isMorphing,
+                morphProgressProvider = morphProgressProvider,
+                morphConfig = morphConfig,
+                onClick = {
+                    morphController?.animateToExpanded()
+                    onSwipeClearClick()
+                }
             )
         }
+    }
     }
 }
 
@@ -2433,6 +2802,10 @@ private fun SwipeClearActionButton(
     backdropState: BackdropLayerState?,
     backdropOriginInRoot: (() -> Offset)?,
     effectiveTier: LiquidGlassRenderTier = LiquidGlassCapabilities.detect().tier,
+    backdropSnapshot: LiquidBackdropSnapshot? = null,
+    isMorphing: Boolean = false,
+    morphProgressProvider: () -> Float = { 0f },
+    morphConfig: LiquidMorphConfig = LiquidMorphConfig(),
     onClick: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
@@ -2447,7 +2820,8 @@ private fun SwipeClearActionButton(
     }
     val hasLiveBlur = liquidGlassEnabled && backdropLayer != null &&
         (effectiveTier == LiquidGlassRenderTier.AGSL_SHADER ||
-            effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR)
+            effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR ||
+            (effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP && backdropSnapshot != null))
     val cornerPx = with(density) { (SWIPE_CLEAR_SIZE / 2).toPx() }
     val effectiveLiquidMotion = liquidGlassEnabled && animationsEnabled
 
@@ -2509,16 +2883,16 @@ private fun SwipeClearActionButton(
         hasLiveBlur && glass.isAmoled -> Color(0x38080C14)
         hasLiveBlur && isDark -> Color(0x2E0B1018)
         hasLiveBlur -> Color(0x4CF1F5FA)
-        glass.isAmoled -> Color(0x8E0B0E16)
-        isDark -> Color(0x8010151E)
-        else -> Color(0xA6F1F5FA)
+        glass.isAmoled -> Color(0x4E0B0E16)
+        isDark -> Color(0x4610151E)
+        else -> Color(0x6EF1F5FA)
     }
     val borderBrush = remember(isDark, liquidAccent) {
         Brush.verticalGradient(
             colors = listOf(
-                if (isDark) Color.White.copy(alpha = 0.17f) else Color.White.copy(alpha = 0.46f),
-                liquidAccent.copy(alpha = if (isDark) 0.18f else 0.16f),
-                if (isDark) Color.White.copy(alpha = 0.08f) else liquidAccent.copy(alpha = 0.14f)
+                if (isDark) Color.White.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.62f),
+                liquidAccent.copy(alpha = if (isDark) 0.26f else 0.22f),
+                if (isDark) Color.White.copy(alpha = 0.20f) else liquidAccent.copy(alpha = 0.24f)
             )
         )
     }
@@ -2529,35 +2903,47 @@ private fun SwipeClearActionButton(
             .size(SWIPE_CLEAR_SIZE)
             .minimumInteractiveComponentSize()
             .graphicsLayer {
-                // Organic subtle elastic compression/swell on press (Liquid Glass Mode only)
-                val sx = if (liquidGlassEnabled) entranceScale.value * (1f + 0.035f * pressProgress) else 1f
-                val sy = if (liquidGlassEnabled) entranceScale.value * (1f - 0.020f * pressProgress) else 1f
+                val pulse = if (liquidGlassEnabled) {
+                    LiquidMorphMath.anchorPulse(morphProgressProvider(), morphConfig)
+                } else {
+                    0f
+                }
+                // Organic subtle elastic compression/swell on press + symmetrical morph absorption swell
+                val sx = (if (liquidGlassEnabled) entranceScale.value * (1f + 0.035f * pressProgress) else 1f) * (1f + pulse)
+                val sy = (if (liquidGlassEnabled) entranceScale.value * (1f - 0.020f * pressProgress) else 1f) * (1f + pulse)
                 scaleX = sx
                 scaleY = sy
                 alpha = if (liquidGlassEnabled) entranceAlpha.value else 1f
             }
-            .shadow(
-                elevation = if (liquidGlassEnabled) 10.dp else 4.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.48f else 0.12f),
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.40f else 0.10f)
-            )
-            .clip(CircleShape)
             .then(
-                if (liquidGlassEnabled) {
-                    Modifier.border(
-                        width = 0.5.dp,
-                        brush = borderBrush,
-                        shape = CircleShape
-                    )
-                } else {
+                if (!isMorphing) {
                     Modifier
-                        .background(buttonSurface, CircleShape)
-                        .border(
-                            width = 0.75.dp,
-                            color = glass.glassBorder,
-                            shape = CircleShape
+                        .shadow(
+                            elevation = if (liquidGlassEnabled) 10.dp else 4.dp,
+                            shape = CircleShape,
+                            ambientColor = Color.Black.copy(alpha = if (isDark) 0.48f else 0.12f),
+                            spotColor = Color.Black.copy(alpha = if (isDark) 0.40f else 0.10f)
                         )
+                        .clip(CircleShape)
+                        .then(
+                            if (liquidGlassEnabled) {
+                                Modifier.border(
+                                    width = 0.5.dp,
+                                    brush = borderBrush,
+                                    shape = CircleShape
+                                )
+                            } else {
+                                Modifier
+                                    .background(buttonSurface, CircleShape)
+                                    .border(
+                                        width = 0.75.dp,
+                                        color = glass.glassBorder,
+                                        shape = CircleShape
+                                    )
+                            }
+                        )
+                } else {
+                    Modifier.clip(CircleShape)
                 }
             )
             .semantics {
@@ -2576,7 +2962,7 @@ private fun SwipeClearActionButton(
             )
             .testTag("nav_swipe_clear_button")
     ) {
-        if (liquidGlassEnabled) {
+        if (liquidGlassEnabled && !isMorphing) {
             LiquidGlassBackdropLayer(
                 shape = CircleShape,
                 cornerRadiusPx = cornerPx,
@@ -2587,6 +2973,7 @@ private fun SwipeClearActionButton(
                 backdropState = backdropState,
                 backdropOriginInRoot = backdropOriginInRoot,
                 effectiveTier = effectiveTier,
+                backdropSnapshot = backdropSnapshot,
                 isCircularDroplet = true,
                 accentWashColor = liquidAccent.copy(
                     alpha = if (isDark) 0.08f + 0.08f * pressProgress else 0.06f + 0.06f * pressProgress

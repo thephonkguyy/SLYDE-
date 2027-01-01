@@ -25,9 +25,19 @@ import com.example.model.ThemeMode
 import com.example.ui.components.BackdropLayerState
 import com.example.ui.components.FloatingCapsuleNavigationBar
 import com.example.ui.components.LiquidGlassCapabilities
+import com.example.ui.components.LiquidGlassGpuInfo
+import com.example.ui.components.LiquidGlassGpuProbe
 import com.example.ui.components.LiquidGlassRenderTier
+import com.example.ui.components.computeRefractionMeshVertices
+import com.example.ui.components.fastSeparableBlurArgb
 import com.example.ui.navigation.BottomNavTab
 import com.example.ui.theme.UniversalFilesTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -78,11 +88,21 @@ class LiquidGlassMultiApiCompatTest {
             )
         )
         assertEquals(
+            LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP,
+            LiquidGlassCapabilities.resolveTier(
+                isHardwareAccelerated = true,
+                renderEffectBlurAvailable = false,
+                runtimeShaderAvailable = false,
+                bitmapOpticsAvailable = true
+            )
+        )
+        assertEquals(
             LiquidGlassRenderTier.CANVAS_OPTICAL,
             LiquidGlassCapabilities.resolveTier(
                 isHardwareAccelerated = true,
                 renderEffectBlurAvailable = false,
-                runtimeShaderAvailable = false
+                runtimeShaderAvailable = false,
+                bitmapOpticsAvailable = false
             )
         )
         assertEquals(
@@ -90,17 +110,36 @@ class LiquidGlassMultiApiCompatTest {
             LiquidGlassCapabilities.resolveTier(
                 isHardwareAccelerated = false,
                 renderEffectBlurAvailable = true,
-                runtimeShaderAvailable = true
+                runtimeShaderAvailable = true,
+                bitmapOpticsAvailable = true
             )
         )
 
-        // Effective tier downgrades cleanly when runtime shader fails or backdrop is absent
+        // Effective tier downgrades cleanly when runtime shader/capture fails or backdrop is absent
         assertEquals(
             LiquidGlassRenderTier.RENDER_EFFECT_BLUR,
             LiquidGlassCapabilities.resolveEffectiveTier(
                 baseTier = LiquidGlassRenderTier.AGSL_SHADER,
                 hasLiveBackdrop = true,
                 runtimeAgslFailed = true
+            )
+        )
+        assertEquals(
+            LiquidGlassRenderTier.CANVAS_OPTICAL,
+            LiquidGlassCapabilities.resolveEffectiveTier(
+                baseTier = LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP,
+                hasLiveBackdrop = true,
+                runtimeAgslFailed = false,
+                bitmapCaptureFailed = true
+            )
+        )
+        assertEquals(
+            LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP,
+            LiquidGlassCapabilities.resolveEffectiveTier(
+                baseTier = LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP,
+                hasLiveBackdrop = true,
+                runtimeAgslFailed = false,
+                bitmapCaptureFailed = false
             )
         )
         assertEquals(
@@ -119,6 +158,14 @@ class LiquidGlassMultiApiCompatTest {
                 runtimeAgslFailed = false
             )
         )
+        assertEquals(
+            LiquidGlassRenderTier.CANVAS_OPTICAL,
+            LiquidGlassCapabilities.resolveEffectiveTier(
+                baseTier = LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP,
+                hasLiveBackdrop = false,
+                runtimeAgslFailed = false
+            )
+        )
 
         // Simulated SDK detection checks
         assertEquals(
@@ -127,7 +174,34 @@ class LiquidGlassMultiApiCompatTest {
         )
         assertEquals(
             LiquidGlassRenderTier.CANVAS_OPTICAL,
+            LiquidGlassCapabilities.detect(sdkInt = 28, isHardwareAccelerated = true).tier
+        )
+        assertEquals(
+            LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP,
+            LiquidGlassCapabilities.detect(sdkInt = 29, isHardwareAccelerated = true).tier
+        )
+        assertEquals(
+            LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP,
             LiquidGlassCapabilities.detect(sdkInt = 30, isHardwareAccelerated = true).tier
+        )
+        // Software GL renderer degrades cleanly to luminous CANVAS_OPTICAL even on API 30+
+        val swGpu = LiquidGlassGpuInfo(
+            isProbed = true,
+            vendor = "Google",
+            renderer = "SwiftShader",
+            glesVersionString = "OpenGL ES 3.0",
+            glesMajor = 3,
+            glesMinor = 0,
+            shaderCompileSupported = true,
+            isSoftwareRenderer = true
+        )
+        assertEquals(
+            LiquidGlassRenderTier.CANVAS_OPTICAL,
+            LiquidGlassCapabilities.detect(
+                sdkInt = 30,
+                isHardwareAccelerated = true,
+                gpuInfo = swGpu
+            ).tier
         )
         assertEquals(
             LiquidGlassRenderTier.RENDER_EFFECT_BLUR,
@@ -155,6 +229,109 @@ class LiquidGlassMultiApiCompatTest {
                 shaderOverride = false
             ).tier
         )
+    }
+
+    @Test
+    fun `gpu probe parses OpenGL ES versions and identifies software renderers accurately`() {
+        assertEquals(3 to 2, LiquidGlassGpuProbe.parseGlesMajorMinor("OpenGL ES 3.2 V@0502.0"))
+        assertEquals(3 to 0, LiquidGlassGpuProbe.parseGlesMajorMinor("OpenGL ES 3.0"))
+        assertEquals(2 to 0, LiquidGlassGpuProbe.parseGlesMajorMinor("OpenGL ES 2.0"))
+        assertEquals(0 to 0, LiquidGlassGpuProbe.parseGlesMajorMinor(""))
+        assertEquals(0 to 0, LiquidGlassGpuProbe.parseGlesMajorMinor(null))
+
+        assertTrue(LiquidGlassGpuProbe.isLikelySoftwareRenderer("SwiftShader Device", "Google"))
+        assertTrue(LiquidGlassGpuProbe.isLikelySoftwareRenderer("llvmpipe (LLVM 12)", "Mesa"))
+        assertTrue(LiquidGlassGpuProbe.isLikelySoftwareRenderer("softpipe", "VMware"))
+        assertFalse(LiquidGlassGpuProbe.isLikelySoftwareRenderer("Adreno (TM) 618", "Qualcomm"))
+        assertFalse(LiquidGlassGpuProbe.isLikelySoftwareRenderer("Mali-G52 MC2", "ARM"))
+        assertFalse(LiquidGlassGpuProbe.isLikelySoftwareRenderer("PowerVR Rogue GE8320", "Imagination Technologies"))
+    }
+
+    @Test
+    fun `fastSeparableBlurArgb blurs sharp vertical edge and boosts vibrance safely`() {
+        val w = 24
+        val h = 16
+        val src = IntArray(w * h)
+        val dst = IntArray(w * h)
+        val scratch = IntArray(w * h)
+        // Sharp bright cyan stripe on the right half, dark slate on the left half
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                src[y * w + x] = if (x >= w / 2) 0xFF38BDF8.toInt() else 0xFF0F172A.toInt()
+            }
+        }
+        fastSeparableBlurArgb(
+            src = src,
+            dst = dst,
+            scratch = scratch,
+            width = w,
+            height = h,
+            radius = 3,
+            vibrance = 1.18f,
+            passes = 2
+        )
+        val leftBefore = (src[(h / 2) * w + (w / 2 - 2)]) and 0xFF
+        val leftAfter = (dst[(h / 2) * w + (w / 2 - 2)]) and 0xFF
+        val rightBefore = (src[(h / 2) * w + (w / 2 + 1)]) and 0xFF
+        val rightAfter = (dst[(h / 2) * w + (w / 2 + 1)]) and 0xFF
+        assertTrue("Blur must bleed bright blue across the boundary into dark side", leftAfter > leftBefore)
+        assertTrue("Blur must soften the sharp bright side near the boundary", rightAfter < rightBefore)
+        assertTrue("Alpha must remain opaque", ((dst[(h / 2) * w + (w / 2)] ushr 24) and 0xFF) == 0xFF)
+    }
+
+    @Test
+    fun `computeRefractionMeshVertices magnifies center outward and preserves full edge bleed`() {
+        val cols = 14
+        val rows = 6
+        val w = 360f
+        val h = 112f
+        val verts = FloatArray((cols + 1) * (rows + 1) * 2)
+        computeRefractionMeshVertices(
+            outVerts = verts,
+            cols = cols,
+            rows = rows,
+            widthPx = w,
+            heightPx = h,
+            magnification = 1.095f,
+            meniscusRefractPx = 5.5f,
+            focusXFraction = 0.5f,
+            focusStrength = 0.6f,
+            isCircular = false
+        )
+        // Every coordinate must be finite
+        for (v in verts) {
+            assertTrue("Vertex coordinate must be finite, got $v", v.isFinite())
+        }
+        // Top-left outer boundary must bleed beyond (0, 0)
+        assertTrue(verts[0] < 0f && verts[1] < 0f)
+        // Bottom-right outer boundary must bleed beyond (w, h)
+        val lastIdx = verts.size - 2
+        assertTrue(verts[lastIdx] > w && verts[lastIdx + 1] > h)
+        // Interior vertex slightly left of center must expand outward (further left) due to magnification
+        val midRow = rows / 2
+        val leftOfCenterCol = cols / 2 - 2
+        val sampleIdx = (midRow * (cols + 1) + leftOfCenterCol) * 2
+        val baseX = (leftOfCenterCol.toFloat() / cols.toFloat()) * w
+        assertTrue("Interior vertex left of center should shift left under convex magnification", verts[sampleIdx] < baseX)
+    }
+
+    @Test
+    fun `backdropLayerState notifyContentUpdated emits without incrementing readyVersion`() {
+        val state = BackdropLayerState()
+        assertEquals(0, state.readyVersion)
+        val emitted = runBlocking {
+            val deferred = async(Dispatchers.Default) {
+                withTimeoutOrNull(500L) {
+                    state.contentUpdatedFlow.first()
+                }
+            }
+            // Wait briefly for collector subscription on SharedFlow (replay = 0)
+            delay(25L)
+            state.notifyContentUpdated()
+            deferred.await()
+        }
+        assertNotNull(emitted)
+        assertEquals(0, state.readyVersion)
     }
 
     private fun verifyNavigationAndDimensionsOnCurrentApi(useLiveBackdrop: Boolean) {
@@ -272,8 +449,26 @@ class LiquidGlassMultiApiCompatTest {
 
     @Test
     @Config(sdk = [30], qualifiers = "w412dp-h915dp-420dpi")
-    fun `API 30 Android 11 uses CANVAS_OPTICAL fallback cleanly`() {
-        assertEquals(LiquidGlassRenderTier.CANVAS_OPTICAL, LiquidGlassCapabilities.detect(30).tier)
+    fun `API 30 Android 11 uses BITMAP_OPTICS_BACKDROP with live backdrop cleanly`() {
+        assertFalse(LiquidGlassCapabilities.supportsLiveBackdropBlur(30))
+        assertTrue(LiquidGlassCapabilities.supportsLiveBackdropCapture(30, isHardwareAccelerated = true))
+        val profile = LiquidGlassCapabilities.detect(30, isHardwareAccelerated = true)
+        assertEquals(LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP, profile.tier)
+        assertTrue(profile.supportsLiveBackdrop)
+        verifyNavigationAndDimensionsOnCurrentApi(useLiveBackdrop = true)
+    }
+
+    @Test
+    @Config(sdk = [30], qualifiers = "w412dp-h915dp-420dpi")
+    fun `API 30 Android 11 degrades cleanly when live backdrop is unavailable`() {
+        assertEquals(
+            LiquidGlassRenderTier.CANVAS_OPTICAL,
+            LiquidGlassCapabilities.resolveEffectiveTier(
+                baseTier = LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP,
+                hasLiveBackdrop = false,
+                runtimeAgslFailed = false
+            )
+        )
         verifyNavigationAndDimensionsOnCurrentApi(useLiveBackdrop = false)
     }
 

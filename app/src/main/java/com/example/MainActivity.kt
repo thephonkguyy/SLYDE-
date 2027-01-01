@@ -85,6 +85,7 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -123,6 +124,7 @@ import com.example.ui.components.FileInfoSheet
 import com.example.ui.components.BackdropLayerState
 import com.example.ui.components.FloatingCapsuleNavigationBar
 import com.example.ui.components.LiquidGlassCapabilities
+import com.example.ui.components.rememberLiquidMorphController
 import com.example.ui.components.FolderPickerDialog
 import com.example.data.system.DisplayRefreshRateHelper
 import com.example.ui.components.LocalAnimationsEnabled
@@ -730,12 +732,20 @@ private fun SlydeFixRoot(
     val showBottomBar = currentRoute in SlydeNavigator.bottomBarVisibleRoutes &&
         activeViewer == null &&
         !(audioState.isExpanded && audioState.currentTrack != null)
+    val navMorphController = rememberLiquidMorphController(
+        enabled = showBottomBar,
+        animationsEnabled = LocalSlydeMotion.current.effectiveAnimationsEnabled
+    )
+    LaunchedEffect(currentRoute, showBottomBar) {
+        navMorphController.resetToExpanded(immediate = !showBottomBar)
+    }
     val navigateToTab: (BottomNavTab) -> Unit = { tab ->
+        navMorphController.animateToExpanded()
         SlydeNavigator.navigateToTab(navController, tab.route)
     }
     val supportsNavBackdropBlur = remember(settings.liquidGlassEnabled) {
         settings.liquidGlassEnabled &&
-            LiquidGlassCapabilities.supportsLiveBackdropBlur(retryIfPreviouslyFailed = true)
+            LiquidGlassCapabilities.supportsLiveBackdropCapture(retryIfPreviouslyFailed = true)
     }
     val navBackdropLayer = if (supportsNavBackdropBlur) rememberGraphicsLayer() else null
     val navBackdropState = remember { BackdropLayerState() }
@@ -829,7 +839,8 @@ private fun SlydeFixRoot(
                                 { navBackdropOriginInRoot }
                             } else {
                                 null
-                            }
+                            },
+                            morphController = navMorphController
                         )
                     }
                 }
@@ -935,6 +946,7 @@ private fun SlydeFixRoot(
                 },
                 modifier = Modifier
                     .fillMaxSize()
+                    .nestedScroll(navMorphController.nestedScrollConnection)
                     .let { base ->
                         if (navBackdropLayer != null) {
                             base
@@ -979,6 +991,9 @@ private fun SlydeFixRoot(
                                             navBackdropState.isReady =
                                                 navBackdropLayer.size.width > 0 &&
                                                     navBackdropLayer.size.height > 0
+                                            if (navBackdropState.isReady) {
+                                                navBackdropState.notifyContentUpdated()
+                                            }
                                         } catch (err: Throwable) {
                                             navBackdropState.isReady = false
                                             if (!loggedBackdropError) {

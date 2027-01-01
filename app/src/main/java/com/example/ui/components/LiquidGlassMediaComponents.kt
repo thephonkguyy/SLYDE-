@@ -75,9 +75,9 @@ private const val MEDIA_LIQUID_GLASS_LOG_TAG = "LiquidGlass"
 // Shared dark optical glass body colors tuned to match SLYDE's master Liquid Glass navigation bar
 // over full-bleed photo/video media while preserving crisp text and icon legibility.
 private val MediaGlassTintLiveBlur = Color(0x38080B12)
-private val MediaGlassTintFallback = Color(0x880D1118)
+private val MediaGlassTintFallback = Color(0x5A0E141E)
 private val MediaGlassCircleTintLiveBlur = Color(0x320A0E16)
-private val MediaGlassCircleTintFallback = Color(0x840F141D)
+private val MediaGlassCircleTintFallback = Color(0x56101824)
 
 /**
  * Per-screen shared pool of compiled AGSL shaders and RenderEffect blur handles reused across

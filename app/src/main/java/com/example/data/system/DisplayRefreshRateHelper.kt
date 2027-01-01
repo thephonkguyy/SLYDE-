@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.PowerManager
 import android.view.Display
 import android.view.WindowManager
 import com.example.model.MotionPerformanceMode
@@ -126,15 +127,47 @@ object DisplayRefreshRateHelper {
     }
 
     /**
+     * Checks Android system Battery Saver status so high-refresh requests always respect
+     * user/system power restrictions.
+     */
+    fun isPowerSaveActive(context: Context): Boolean {
+        return runCatching {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isPowerSaveMode == true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Target wall-clock frame budget in milliseconds for a real display refresh rate.
+     */
+    fun frameBudgetMs(refreshRateHz: Float): Float {
+        val safeHz = refreshRateHz.takeIf { it.isFinite() && it >= 24f } ?: 60f
+        return 1000f / safeHz
+    }
+
+    /**
+     * Threshold in milliseconds beyond which a frame is considered dropped/janky
+     * relative to the actual display refresh rate (1.35x frame budget).
+     */
+    fun jankThresholdMs(refreshRateHz: Float): Float = frameBudgetMs(refreshRateHz) * 1.35f
+
+    /**
      * Applies the user's [MotionPerformanceMode] hint to the hosting [Activity] window
-     * using only modes actually reported by the hardware display.
+     * using only modes actually reported by the hardware display, while honoring Android
+     * Battery Saver restrictions.
      */
     fun applyRefreshRatePreference(activity: Activity, preference: MotionPerformanceMode) {
         runCatching {
             val window = activity.window ?: return
             val params = window.attributes ?: return
 
-            if (preference == MotionPerformanceMode.AUTO) {
+            val effectivePreference = if (isPowerSaveActive(activity) && preference == MotionPerformanceMode.HIGH_REFRESH) {
+                MotionPerformanceMode.AUTO
+            } else {
+                preference
+            }
+
+            if (effectivePreference == MotionPerformanceMode.AUTO) {
                 if (params.preferredDisplayModeId != 0 || params.preferredRefreshRate != 0f) {
                     params.preferredDisplayModeId = 0
                     params.preferredRefreshRate = 0f
@@ -154,7 +187,7 @@ object DisplayRefreshRateHelper {
                 .ifEmpty { display.supportedModes.orEmpty().toList() }
 
             val selection = selectTargetMode(
-                preference = preference,
+                preference = effectivePreference,
                 availableModes = sameResModes.map { it.modeId to it.refreshRate }
             )
 
