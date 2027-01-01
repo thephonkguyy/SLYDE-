@@ -75,6 +75,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -286,7 +287,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                var headerTapMs by remember { mutableStateOf(0L) }
+                var headerTapMs by remember { mutableLongStateOf(0L) }
                 GlassCard(
                     cornerRadius = 20.dp,
                     elevated = true,

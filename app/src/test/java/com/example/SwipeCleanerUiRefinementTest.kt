@@ -47,7 +47,7 @@ class SwipeCleanerUiRefinementTest {
     private fun sampleApk(id: String = "apk_1", name: String = "sample_tool.apk") = FileItem(
         id = id,
         name = name,
-        uri = Uri.parse("content://media/external/file/200"),
+        uri = Uri.parse("content://media/external/file/$id"),
         path = "/storage/emulated/0/Download/$name",
         sizeBytes = 12_400_000L,
         lastModifiedMillis = 1_710_000_000_000L,

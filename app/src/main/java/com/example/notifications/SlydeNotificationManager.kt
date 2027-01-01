@@ -310,12 +310,26 @@ class SlydeNotificationManager(
                 )
             }
 
-            runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    appContext,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return@withLock false
+            }
+
+            try {
                 compatManager.notify(request.notificationId, builder.build())
                 if (prefs.groupingEnabled && !request.ongoing) {
                     postGroupSummary(request.category)
                 }
-            }.isSuccess
+                true
+            } catch (_: SecurityException) {
+                false
+            } catch (_: Throwable) {
+                false
+            }
         }
     }
 
@@ -338,7 +352,19 @@ class SlydeNotificationManager(
                 }
             )
             .build()
-        runCatching { compatManager.notify(summaryId, summary) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            compatManager.notify(summaryId, summary)
+        } catch (_: SecurityException) {
+        } catch (_: Throwable) {
+        }
     }
 
     fun cancel(notificationId: Int) {

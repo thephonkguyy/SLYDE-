@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -297,15 +298,17 @@ fun IncomingFileScreen(
     } else {
         Scaffold(
             containerColor = Color.Black,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("incoming_file_screen")
-        ) { _ ->
+        ) { innerPadding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black)
+                    .padding(innerPadding)
             ) {
                 // Compact zero-delay top chrome
                 IncomingTopBar(

@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect as AndroidRect
+import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -208,9 +209,11 @@ class LiquidBackdropStripCapturer(
                 }
                 val img = stripLayer.toImageBitmap()
                 val raw = img.asAndroidBitmap()
+                val isHardwareConfig = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    raw.config == Bitmap.Config.HARDWARE
                 if (raw.width <= 0 || raw.height <= 0 || raw.isRecycled) {
                     null
-                } else if (raw.config == Bitmap.Config.HARDWARE || raw.config != Bitmap.Config.ARGB_8888) {
+                } else if (isHardwareConfig || raw.config != Bitmap.Config.ARGB_8888) {
                     ownsCopiedBitmap = true
                     raw.copy(Bitmap.Config.ARGB_8888, false)
                 } else {

@@ -509,13 +509,19 @@ class FileTransferManager(
                                 ?: DocumentFile.fromTreeUri(appContext, item.uri)
                                 ?: throw IOException("Source folder '${item.name}' is unavailable.")
                             if (localDestDir != null) transferSafDirToLocal(srcDoc, localDestDir)
-                            else transferSafDirToSaf(srcDoc, safDestDir!!)
+                            else {
+                                val safeSafDest = safDestDir ?: throw IOException("Destination folder is unavailable.")
+                                transferSafDirToSaf(srcDoc, safeSafDest)
+                            }
                         } else {
                             val srcPath = item.path ?: throw IOException("Source path missing for '${item.name}'.")
                             val srcFile = File(srcPath)
                             if (!srcFile.exists()) throw IOException("Source folder '${item.name}' no longer exists.")
                             if (localDestDir != null) transferLocalDirToLocal(srcFile, localDestDir)
-                            else transferLocalDirToSaf(srcFile, safDestDir!!)
+                            else {
+                                val safeSafDest = safDestDir ?: throw IOException("Destination folder is unavailable.")
+                                transferLocalDirToSaf(srcFile, safeSafDest)
+                            }
                         }
                     } else {
                         val inputProvider: () -> InputStream? = {
@@ -549,7 +555,8 @@ class FileTransferManager(
                                 transferFileToLocal(item.name, item.mimeType, localDestDir, inputProvider, deleteSource)
                             }
                         } else {
-                            transferFileToSaf(item.name, item.mimeType, safDestDir!!, inputProvider, deleteSource)
+                            val safeSafDest = safDestDir ?: throw IOException("Destination folder is unavailable.")
+                            transferFileToSaf(item.name, item.mimeType, safeSafDest, inputProvider, deleteSource)
                         }
                     }
                 } catch (ce: CancellationException) {

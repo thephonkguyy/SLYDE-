@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -178,6 +179,8 @@ fun ApkEditorWorkspaceScreen(
 
     var exportedApks by remember { mutableStateOf<List<File>>(emptyList()) }
     var exportedBundles by remember { mutableStateOf<List<File>>(emptyList()) }
+    val locale = LocalLocale.current.platformLocale
+    val dateFormatter = remember(locale) { SimpleDateFormat("MMM dd, HH:mm", locale) }
 
     fun refreshStorageFiles() {
         scope.launch(Dispatchers.IO) {
@@ -459,7 +462,7 @@ fun ApkEditorWorkspaceScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = "Version: ${proj.versionName} • Modified: ${SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(Date(proj.lastModified))}",
+                                                    text = "Version: ${proj.versionName} • Modified: ${dateFormatter.format(Date(proj.lastModified))}",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -690,7 +693,7 @@ fun ApkEditorWorkspaceScreen(
                                             }
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(file.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text("${FileFormatUtils.formatBytes(file.length())} • ${SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(Date(file.lastModified()))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text("${FileFormatUtils.formatBytes(file.length())} • ${dateFormatter.format(Date(file.lastModified()))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
                                             Button(onClick = { onOpenApkFile(file) }) {
                                                 Text("Open")

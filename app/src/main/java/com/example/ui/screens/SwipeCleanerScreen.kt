@@ -62,6 +62,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -134,15 +135,15 @@ fun SwipeCleanerScreen(
     var locallySwipedUris by remember { mutableStateOf(emptySet<String>()) }
     LaunchedEffect(queue) {
         if (locallySwipedUris.isNotEmpty()) {
-            val currentQueueUris = queue.mapTo(HashSet()) { it.uri.toString() }
-            val stillInQueue = locallySwipedUris.filter { it in currentQueueUris }.toSet()
+            val currentQueueKeys = queue.mapTo(HashSet()) { it.stableKey }
+            val stillInQueue = locallySwipedUris.filter { it in currentQueueKeys }.toSet()
             if (stillInQueue.size != locallySwipedUris.size) {
                 locallySwipedUris = stillInQueue
             }
         }
     }
     val visibleQueue = remember(queue, locallySwipedUris) {
-        queue.filter { it.uri.toString() !in locallySwipedUris }
+        queue.filter { it.stableKey !in locallySwipedUris }
     }
 
     val handleBack: () -> Unit = {
@@ -239,7 +240,7 @@ fun SwipeCleanerScreen(
             if (keep) onSwipeKeep(item) else onSwipeDelete(item)
 
             // 2. Immediately exclude from local visibleQueue so currentItem advances to the next item
-            locallySwipedUris = locallySwipedUris + item.uri.toString()
+            locallySwipedUris = locallySwipedUris + item.stableKey
 
             // 3. Mount item onto independent outgoing layer
             outgoingItem = item
@@ -249,47 +250,49 @@ fun SwipeCleanerScreen(
             }
 
             scope.launch {
-                // Ensure current active card sits at 0 immediately
-                offsetX.snapTo(0f)
-                crossedThresholdDir = 0
+                try {
+                    // Ensure current active card sits at 0 immediately
+                    offsetX.snapTo(0f)
+                    crossedThresholdDir = 0
 
-                outgoingOffsetX.snapTo(startX)
-                outgoingAlpha.snapTo(1f)
+                    outgoingOffsetX.snapTo(startX)
+                    outgoingAlpha.snapTo(1f)
 
-                val animDuration = if (settings.animationsEnabled) 190 else 30
+                    val animDuration = if (settings.animationsEnabled) 190 else 30
 
-                // Animate outgoing card independently off the screen
-                val moveJob = launch {
-                    outgoingOffsetX.animateTo(
-                        targetValue = targetX,
-                        animationSpec = tween(
-                            durationMillis = animDuration,
-                            easing = FastOutLinearInEasing
+                    // Animate outgoing card independently off the screen
+                    val moveJob = launch {
+                        outgoingOffsetX.animateTo(
+                            targetValue = targetX,
+                            animationSpec = tween(
+                                durationMillis = animDuration,
+                                easing = FastOutLinearInEasing
+                            )
                         )
-                    )
-                }
-                val fadeJob = launch {
-                    outgoingAlpha.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(
-                            durationMillis = animDuration,
-                            easing = LinearEasing
+                    }
+                    val fadeJob = launch {
+                        outgoingAlpha.animateTo(
+                            targetValue = 0f,
+                            animationSpec = tween(
+                                durationMillis = animDuration,
+                                easing = LinearEasing
+                            )
                         )
-                    )
+                    }
+                    moveJob.join()
+                    fadeJob.join()
+                } finally {
+                    // Always dismiss outgoing layer and release lock even if cancelled mid-flight
+                    outgoingItem = null
+                    isSwipeLocked = false
                 }
-                moveJob.join()
-                fadeJob.join()
-
-                // Dismiss outgoing layer and release lock
-                outgoingItem = null
-                isSwipeLocked = false
             }
         }
     }
 
     val handleSkip: (FileItem) -> Unit = { item ->
         if (!isSwipeLocked && !isPaused) {
-            locallySwipedUris = locallySwipedUris + item.uri.toString()
+            locallySwipedUris = locallySwipedUris + item.stableKey
             onSkip(item)
         }
     }
@@ -714,13 +717,14 @@ private fun SwipePreviewStage(
             contentAlignment = Alignment.Center
         ) {
             // LAYER 1 (Bottom): Next item preview (underneath current card)
-            if (nextItem != null && (currentItem == null || nextItem.uri != currentItem.uri)) {
+            if (nextItem != null && (currentItem == null || nextItem.stableKey != currentItem.stableKey)) {
                 key("next_${nextItem.stableKey}") {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .scale(0.94f + 0.06f * dragFraction)
                             .alpha(0.45f + 0.55f * dragFraction)
+                            .clearAndSetSemantics {}
                     ) {
                         SwipeFullScreenMediaViewport(
                             item = nextItem,

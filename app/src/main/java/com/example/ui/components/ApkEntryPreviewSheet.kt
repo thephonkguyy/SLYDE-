@@ -128,10 +128,10 @@ fun ApkEntryPreviewDialog(
             .build()
     }
 
-    DisposableEffect(imageBitmap) {
-        val bmp = imageBitmap
+    DisposableEffect(entry.name, binaryOverride) {
         onDispose {
-            if (bmp != null && !bmp.isRecycled) bmp.recycle()
+            // Clear bitmap reference without calling recycle() synchronously while Compose may still draw a frame.
+            imageBitmap = null
         }
     }
 

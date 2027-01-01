@@ -69,6 +69,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,6 +99,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -390,8 +392,8 @@ fun ImageViewerScreen(
     var isAnimatingDismiss by remember { mutableStateOf(false) }
     var openAnimJob by remember { mutableStateOf<Job?>(null) }
     var dismissAnimJob by remember { mutableStateOf<Job?>(null) }
-    var containerWidth by remember { mutableStateOf(0) }
-    var containerHeight by remember { mutableStateOf(0) }
+    var containerWidth by remember { mutableIntStateOf(0) }
+    var containerHeight by remember { mutableIntStateOf(0) }
     var containerOriginInRoot by remember { mutableStateOf(Offset.Zero) }
 
     val latestOnHiddenChanged by rememberUpdatedState(onHiddenThumbnailKeyChanged)
@@ -416,7 +418,7 @@ fun ImageViewerScreen(
 
         openAnimJob?.cancel()
         openAnimJob = scope.launch {
-            if (validThumb && openingTarget != null && openingKey != null) {
+            if (validThumb && openingKey != null) {
                 val metaAspect = if (openingItem.width > 0 && openingItem.height > 0) {
                     openingItem.width.toFloat() / openingItem.height.toFloat()
                 } else null
@@ -1370,8 +1372,9 @@ private fun ZoomableImagePage(
         }
     }
 
-    val maxDecodePx = remember(context) {
-        val dm = context.resources.displayMetrics
+    val resources = LocalResources.current
+    val maxDecodePx = remember(resources) {
+        val dm = resources.displayMetrics
         (maxOf(dm.widthPixels, dm.heightPixels) * 1.5f).toInt().coerceIn(1440, 3840)
     }
 

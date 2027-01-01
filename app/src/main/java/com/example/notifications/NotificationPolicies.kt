@@ -4,6 +4,7 @@ import com.example.model.FileFormatUtils
 import com.example.model.FileItem
 import com.example.ui.navigation.Routes
 import java.util.Calendar
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 object NotificationPolicies {
@@ -211,6 +212,6 @@ object NotificationPolicies {
             h24 > 12 -> h24 - 12
             else -> h24
         }
-        return String.format("%d:%02d %s", h12, m, amPm)
+        return String.format(Locale.getDefault(), "%d:%02d %s", h12, m, amPm)
     }
 }
