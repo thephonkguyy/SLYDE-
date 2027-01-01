@@ -53,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.components.SlydeLinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -985,11 +986,11 @@ private fun AppMemoryCard(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    LinearProgressIndicator(
+                    SlydeLinearProgressIndicator(
                         progress = { jvmRatio },
                         color = ElectricBlue,
                         trackColor = Color.White.copy(alpha = 0.12f),
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+                        height = 6.dp
                     )
                 }
 
@@ -1006,11 +1007,11 @@ private fun AppMemoryCard(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    LinearProgressIndicator(
+                    SlydeLinearProgressIndicator(
                         progress = { nativeRatio },
                         color = ElectricViolet,
                         trackColor = Color.White.copy(alpha = 0.12f),
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+                        height = 6.dp
                     )
                 }
 
@@ -1100,11 +1101,11 @@ private fun DeviceSpecificationsCard(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        LinearProgressIndicator(
+                        SlydeLinearProgressIndicator(
                             progress = { storageRatio },
                             color = EmeraldGreen,
                             trackColor = Color.White.copy(alpha = 0.12f),
-                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+                            height = 6.dp
                         )
                         Text(
                             "${FileFormatUtils.formatBytes(device.availableStorageBytes)} available",

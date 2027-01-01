@@ -34,7 +34,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Swipe
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.SlydeAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -597,9 +597,9 @@ fun SwipeCleanerScreen(
     }
 
     if (showResetConfirm) {
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { showResetConfirm = false },
-            shape = RoundedCornerShape(22.dp),
+            cornerRadius = 22.dp,
             title = { Text("Reset Scan Session?") },
             text = {
                 Text("This resets your kept picks in ${activeFilter.label} so you can look through them again. Anything waiting in Trash stays safe.")
@@ -659,7 +659,7 @@ fun SwipeCleanerScreen(
     }
 
     if (showExitConfirm) {
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { showExitConfirm = false },
             title = { Text("Exit Swipe Cleaner?") },
             text = { Text("Your progress ($keptCount kept, $pendingDeleteCount waiting in Trash) is saved automatically.") },

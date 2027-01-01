@@ -52,7 +52,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.SlydeAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -141,6 +141,14 @@ fun PrivateVaultScreen(
     var sheetEntry by remember { mutableStateOf<VaultEntryMetadata?>(null) }
     var infoEntry by remember { mutableStateOf<VaultEntryMetadata?>(null) }
     var confirmDeleteEntries by remember { mutableStateOf<List<VaultEntryMetadata>?>(null) }
+
+    if (!isUnlocked) {
+        if (selectedIds.isNotEmpty()) selectedIds = emptySet()
+        if (sheetEntry != null) sheetEntry = null
+        if (infoEntry != null) infoEntry = null
+        if (confirmDeleteEntries != null) confirmDeleteEntries = null
+        if (searchQuery.isNotEmpty()) searchQuery = ""
+    }
 
     LaunchedEffect(isUnlocked) {
         if (!isUnlocked) {
@@ -520,109 +528,109 @@ fun PrivateVaultScreen(
         }
     }
 
-    sheetEntry?.let { entry ->
-        ModalBottomSheet(
-            onDismissRequest = { sheetEntry = null },
-            containerColor = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+    if (isUnlocked) {
+        sheetEntry?.let { entry ->
+            ModalBottomSheet(
+                onDismissRequest = { sheetEntry = null },
+                containerColor = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
             ) {
-                Text(entry.originalName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    text = "${FileFormatUtils.formatBytes(entry.sizeBytes)} • Locked on this device",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(4.dp))
-                VaultSheetAction(Icons.Outlined.Lock, "Open privately") {
-                    sheetEntry = null
-                    onOpenEntry(entry)
-                }
-                VaultSheetAction(Icons.Outlined.Restore, "Move out of Vault") {
-                    sheetEntry = null
-                    onRequestRestore(listOf(entry))
-                }
-                if (entry.originalRemovalState != VaultOriginalRemovalState.REMOVED_VERIFIED) {
-                    VaultSheetAction(Icons.Rounded.WarningAmber, "Remove outside copy", AccentWarning) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(entry.originalName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = "${FileFormatUtils.formatBytes(entry.sizeBytes)} • Locked on this device",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    VaultSheetAction(Icons.Outlined.Lock, "Open privately") {
                         sheetEntry = null
-                        onRemoveOriginalCopy(entry)
+                        onOpenEntry(entry)
                     }
-                }
-                VaultSheetAction(Icons.Outlined.Info, "File details") {
-                    sheetEntry = null
-                    infoEntry = entry
-                }
-                VaultSheetAction(Icons.Outlined.DeleteOutline, "Delete from Vault", AccentDanger) {
-                    sheetEntry = null
-                    confirmDeleteEntries = listOf(entry)
+                    VaultSheetAction(Icons.Outlined.Restore, "Move out of Vault") {
+                        sheetEntry = null
+                        onRequestRestore(listOf(entry))
+                    }
+                    if (entry.originalRemovalState != VaultOriginalRemovalState.REMOVED_VERIFIED) {
+                        VaultSheetAction(Icons.Rounded.WarningAmber, "Remove outside copy", AccentWarning) {
+                            sheetEntry = null
+                            onRemoveOriginalCopy(entry)
+                        }
+                    }
+                    VaultSheetAction(Icons.Outlined.Info, "File details") {
+                        sheetEntry = null
+                        infoEntry = entry
+                    }
+                    VaultSheetAction(Icons.Outlined.DeleteOutline, "Delete from Vault", AccentDanger) {
+                        sheetEntry = null
+                        confirmDeleteEntries = listOf(entry)
+                    }
                 }
             }
         }
-    }
 
-    infoEntry?.let { entry ->
-        AlertDialog(
-            onDismissRequest = { infoEntry = null },
-            shape = RoundedCornerShape(24.dp),
-            title = { Text("File Details") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    InfoLine("Name", entry.originalName)
-                    InfoLine("Size", FileFormatUtils.formatBytes(entry.sizeBytes))
-                    InfoLine("File type", entry.category.label)
-                    InfoLine("Locked on", FileFormatUtils.formatDate(entry.lockedAtMillis))
-                    InfoLine("Original folder", entry.originalPath ?: entry.originalUriString)
-                    InfoLine(
-                        "Outside copy",
-                        when (entry.originalRemovalState) {
-                            VaultOriginalRemovalState.REMOVED_VERIFIED -> "Removed"
-                            VaultOriginalRemovalState.ORIGINAL_STILL_EXISTS -> "Still exists outside the Vault"
-                            VaultOriginalRemovalState.PENDING_SYSTEM_APPROVAL -> "Waiting for Android confirmation"
-                        }
+        infoEntry?.let { entry ->
+            SlydeAlertDialog(
+                onDismissRequest = { infoEntry = null },
+                title = { Text("File Details") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        InfoLine("Name", entry.originalName)
+                        InfoLine("Size", FileFormatUtils.formatBytes(entry.sizeBytes))
+                        InfoLine("File type", entry.category.label)
+                        InfoLine("Locked on", FileFormatUtils.formatDate(entry.lockedAtMillis))
+                        InfoLine("Original folder", entry.originalPath ?: entry.originalUriString)
+                        InfoLine(
+                            "Outside copy",
+                            when (entry.originalRemovalState) {
+                                VaultOriginalRemovalState.REMOVED_VERIFIED -> "Removed"
+                                VaultOriginalRemovalState.ORIGINAL_STILL_EXISTS -> "Still exists outside the Vault"
+                                VaultOriginalRemovalState.PENDING_SYSTEM_APPROVAL -> "Waiting for Android confirmation"
+                            }
+                        )
+                        InfoLine("Protection", "Locked safely on this device")
+                        Text("Safety code:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(entry.sha256Hex, fontFamily = JetBrainsMono, style = MaterialTheme.typography.labelSmall)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { infoEntry = null }) { Text("Close") }
+                }
+            )
+        }
+
+        confirmDeleteEntries?.let { targets ->
+            SlydeAlertDialog(
+                onDismissRequest = { confirmDeleteEntries = null },
+                icon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = AccentDanger) },
+                title = { Text("Permanently Delete ${targets.size} File(s)?") },
+                text = {
+                    Text(
+                        "These locked copies will be permanently deleted and can't be brought back.",
+                        style = MaterialTheme.typography.bodySmall
                     )
-                    InfoLine("Protection", "Locked safely on this device")
-                    Text("Safety code:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(entry.sha256Hex, fontFamily = JetBrainsMono, style = MaterialTheme.typography.labelSmall)
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            confirmDeleteEntries = null
+                            selectedIds = emptySet()
+                            onDeleteEntriesPermanently(targets)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentDanger),
+                        modifier = Modifier.testTag("vault_confirm_permanent_delete")
+                    ) {
+                        Text("Delete Permanently")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmDeleteEntries = null }) { Text("Cancel") }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { infoEntry = null }) { Text("Close") }
-            }
-        )
-    }
-
-    confirmDeleteEntries?.let { targets ->
-        AlertDialog(
-            onDismissRequest = { confirmDeleteEntries = null },
-            shape = RoundedCornerShape(24.dp),
-            icon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = AccentDanger) },
-            title = { Text("Permanently Delete ${targets.size} File(s)?") },
-            text = {
-                Text(
-                    "These locked copies will be permanently deleted and can't be brought back.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        confirmDeleteEntries = null
-                        selectedIds = emptySet()
-                        onDeleteEntriesPermanently(targets)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentDanger),
-                    modifier = Modifier.testTag("vault_confirm_permanent_delete")
-                ) {
-                    Text("Delete Permanently")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDeleteEntries = null }) { Text("Cancel") }
-            }
-        )
+            )
+        }
     }
 }
 

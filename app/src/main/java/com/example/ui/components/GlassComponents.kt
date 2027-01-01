@@ -59,6 +59,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
@@ -69,10 +71,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -457,8 +461,17 @@ fun SelectionOverlayBadge(
         animationSpec = motion.buttonSpring(),
         label = "selectBg"
     )
+    val badgeScale by animateFloatAsState(
+        targetValue = if (selected) 1f else 0.90f,
+        animationSpec = motion.buttonSpring(),
+        label = "selectScale"
+    )
     Box(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = badgeScale
+                scaleY = badgeScale
+            }
             .size(26.dp)
             .clip(CircleShape)
             .background(bg)
@@ -597,10 +610,17 @@ private fun SelectionActionPill(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .slydePressScale(interactionSource)
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick
+            )
             .testTag(testTag)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -940,25 +960,69 @@ fun SlydeLinearProgressIndicator(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
     trackColor: Color = MaterialTheme.colorScheme.surfaceVariant,
-    height: Dp = 6.dp
+    height: Dp = 6.dp,
+    brush: Brush? = null,
+    showTipDot: Boolean = false
 ) {
     val clamped = progress.coerceIn(0f, 1f)
-    Box(
+    Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .clip(RoundedCornerShape(999.dp))
-            .background(trackColor),
-        contentAlignment = Alignment.CenterStart
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(clamped)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(999.dp))
-                .background(color)
+        val radius = size.height / 2f
+        drawRoundRect(
+            color = trackColor,
+            cornerRadius = CornerRadius(radius, radius)
         )
+        if (clamped > 0f) {
+            val fillWidth = (size.width * clamped).coerceIn(0f, size.width)
+            if (fillWidth > 0f) {
+                    if (brush != null) {
+                        drawRoundRect(
+                            brush = brush,
+                            size = Size(fillWidth, size.height),
+                            cornerRadius = CornerRadius(radius, radius)
+                        )
+                    } else {
+                        drawRoundRect(
+                            color = color,
+                            size = Size(fillWidth, size.height),
+                            cornerRadius = CornerRadius(radius, radius)
+                        )
+                    }
+                if (showTipDot) {
+                    val tipX = fillWidth.coerceIn(radius, size.width - radius)
+                    drawCircle(
+                        color = color,
+                        radius = radius * 0.8f,
+                        center = androidx.compose.ui.geometry.Offset(tipX, size.height / 2f)
+                    )
+                }
+            }
+        }
     }
+}
+
+@Composable
+fun SlydeLinearProgressIndicator(
+    progress: () -> Float,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.primary,
+    trackColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    height: Dp = 6.dp,
+    brush: Brush? = null,
+    showTipDot: Boolean = false
+) {
+    SlydeLinearProgressIndicator(
+        progress = progress(),
+        modifier = modifier,
+        color = color,
+        trackColor = trackColor,
+        height = height,
+        brush = brush,
+        showTipDot = showTipDot
+    )
 }
 
 

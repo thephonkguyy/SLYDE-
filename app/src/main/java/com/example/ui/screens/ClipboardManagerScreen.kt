@@ -41,7 +41,7 @@ import androidx.compose.material.icons.outlined.TextSnippet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.SlydeAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -419,7 +419,7 @@ fun ClipboardManagerScreen(
     }
 
     if (showAddDialog) {
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { showAddDialog = false },
             title = { Text("Add Snippet") },
             text = {
@@ -470,14 +470,12 @@ fun ClipboardManagerScreen(
 
     val targetEdit = editingItem
     if (targetEdit != null) {
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { editingItem = null },
             title = { Text("Edit Clipboard Entry") },
             text = {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(

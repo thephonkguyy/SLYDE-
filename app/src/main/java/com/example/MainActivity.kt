@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -22,7 +23,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -749,7 +752,18 @@ private fun SlydeFixRoot(
             containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             floatingActionButton = {
-                if (showBottomBar && currentRoute == Routes.HOME) {
+                val fabMotion = LocalSlydeMotion.current
+                AnimatedVisibility(
+                    visible = showBottomBar && currentRoute == Routes.HOME,
+                    enter = if (fabMotion.effectiveAnimationsEnabled) {
+                        fadeIn(tween(fabMotion.scaledDuration(170), easing = SlydeEasing.EmphasizedDecelerate)) +
+                            scaleIn(animationSpec = fabMotion.buttonSpring(), initialScale = 0.88f)
+                    } else EnterTransition.None,
+                    exit = if (fabMotion.effectiveAnimationsEnabled) {
+                        fadeOut(tween(fabMotion.scaledDuration(120), easing = SlydeEasing.EmphasizedAccelerate)) +
+                            scaleOut(tween(fabMotion.scaledDuration(120)), targetScale = 0.88f)
+                    } else ExitTransition.None
+                ) {
                     FloatingActionButton(
                         onClick = { showQuickActionSheet = true },
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -762,18 +776,32 @@ private fun SlydeFixRoot(
                 }
             },
             bottomBar = {
+                val barMotion = LocalSlydeMotion.current
+                val miniVisible = audioState.currentTrack != null && !audioState.isExpanded && activeViewer == null
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    if (audioState.currentTrack != null && !audioState.isExpanded && activeViewer == null) {
-                        AudioMiniPlayerBar(
-                            state = audioState,
-                            onExpand = { viewModel.audioPlaybackManager.setExpanded(true) },
-                            onTogglePlayPause = { viewModel.audioPlaybackManager.togglePlayPause() },
-                            onNext = { viewModel.audioPlaybackManager.nextTrack() },
-                            onClose = { viewModel.stopAndDismissAudioPlayer() },
-                            modifier = Modifier
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
-                                .let { if (!showBottomBar) it.navigationBarsPadding() else it }
-                        )
+                    AnimatedVisibility(
+                        visible = miniVisible,
+                        enter = if (barMotion.effectiveAnimationsEnabled) {
+                            fadeIn(tween(barMotion.scaledDuration(180), easing = SlydeEasing.EmphasizedDecelerate)) +
+                                slideInVertically(tween(barMotion.scaledDuration(210), easing = SlydeEasing.EmphasizedDecelerate)) { it / 2 }
+                        } else EnterTransition.None,
+                        exit = if (barMotion.effectiveAnimationsEnabled) {
+                            fadeOut(tween(barMotion.scaledDuration(140), easing = SlydeEasing.EmphasizedAccelerate)) +
+                                slideOutVertically(tween(barMotion.scaledDuration(160), easing = SlydeEasing.EmphasizedAccelerate)) { it / 2 }
+                        } else ExitTransition.None
+                    ) {
+                        if (audioState.currentTrack != null) {
+                            AudioMiniPlayerBar(
+                                state = audioState,
+                                onExpand = { viewModel.audioPlaybackManager.setExpanded(true) },
+                                onTogglePlayPause = { viewModel.audioPlaybackManager.togglePlayPause() },
+                                onNext = { viewModel.audioPlaybackManager.nextTrack() },
+                                onClose = { viewModel.stopAndDismissAudioPlayer() },
+                                modifier = Modifier
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .let { if (!showBottomBar) it.navigationBarsPadding() else it }
+                            )
+                        }
                     }
                     if (showBottomBar) {
                         FloatingCapsuleNavigationBar(
@@ -816,54 +844,23 @@ private fun SlydeFixRoot(
                         val toIdx = tabIndexByRoute[targetState.destination.route]
                         if (fromIdx != null && toIdx != null && fromIdx != toIdx) {
                             val dir = if (toIdx > fromIdx) 1 else -1
-                            fadeIn(tween(navMotion.scaledDuration(220), easing = SlydeEasing.EmphasizedDecelerate)) +
-                                slideInHorizontally(tween(navMotion.scaledDuration(250), easing = SlydeEasing.EmphasizedDecelerate)) { w ->
+                            fadeIn(tween(navMotion.scaledDuration(210), easing = SlydeEasing.EmphasizedDecelerate)) +
+                                slideInHorizontally(tween(navMotion.scaledDuration(240), easing = SlydeEasing.EmphasizedDecelerate)) { w ->
                                     (w * navMotion.navSlideFraction).toInt() * dir
                                 }
                         } else {
-                            fadeIn(tween(navMotion.scaledDuration(190), easing = SlydeEasing.EmphasizedDecelerate)) +
+                            fadeIn(tween(navMotion.scaledDuration(195), easing = SlydeEasing.EmphasizedDecelerate)) +
                                 scaleIn(
-                                    animationSpec = tween(navMotion.scaledDuration(210), easing = SlydeEasing.EmphasizedDecelerate),
-                                    initialScale = 0.985f
-                                )
+                                    animationSpec = tween(navMotion.scaledDuration(215), easing = SlydeEasing.EmphasizedDecelerate),
+                                    initialScale = 0.982f
+                                ) +
+                                slideInHorizontally(tween(navMotion.scaledDuration(220), easing = SlydeEasing.EmphasizedDecelerate)) { w ->
+                                    (w * (navMotion.navSlideFraction * 0.65f)).toInt()
+                                }
                         }
                     }
                 },
                 exitTransition = {
-                    if (!navMotion.effectiveAnimationsEnabled) {
-                        ExitTransition.None
-                    } else {
-                        val fromIdx = tabIndexByRoute[initialState.destination.route]
-                        val toIdx = tabIndexByRoute[targetState.destination.route]
-                        if (fromIdx != null && toIdx != null && fromIdx != toIdx) {
-                            val dir = if (toIdx > fromIdx) -1 else 1
-                            fadeOut(tween(navMotion.scaledDuration(175), easing = SlydeEasing.EmphasizedAccelerate)) +
-                                slideOutHorizontally(tween(navMotion.scaledDuration(210), easing = SlydeEasing.EmphasizedAccelerate)) { w ->
-                                    (w * navMotion.navSlideFraction * 0.7f).toInt() * dir
-                                }
-                        } else {
-                            fadeOut(tween(navMotion.scaledDuration(145), easing = SlydeEasing.EmphasizedAccelerate))
-                        }
-                    }
-                },
-                popEnterTransition = {
-                    if (!navMotion.effectiveAnimationsEnabled) {
-                        EnterTransition.None
-                    } else {
-                        val fromIdx = tabIndexByRoute[initialState.destination.route]
-                        val toIdx = tabIndexByRoute[targetState.destination.route]
-                        if (fromIdx != null && toIdx != null && fromIdx != toIdx) {
-                            val dir = if (toIdx > fromIdx) 1 else -1
-                            fadeIn(tween(navMotion.scaledDuration(200), easing = SlydeEasing.EmphasizedDecelerate)) +
-                                slideInHorizontally(tween(navMotion.scaledDuration(230), easing = SlydeEasing.EmphasizedDecelerate)) { w ->
-                                    (w * navMotion.navSlideFraction).toInt() * dir
-                                }
-                        } else {
-                            fadeIn(tween(navMotion.scaledDuration(180), easing = SlydeEasing.EmphasizedDecelerate))
-                        }
-                    }
-                },
-                popExitTransition = {
                     if (!navMotion.effectiveAnimationsEnabled) {
                         ExitTransition.None
                     } else {
@@ -876,7 +873,54 @@ private fun SlydeFixRoot(
                                     (w * navMotion.navSlideFraction * 0.7f).toInt() * dir
                                 }
                         } else {
-                            fadeOut(tween(navMotion.scaledDuration(145), easing = SlydeEasing.EmphasizedAccelerate))
+                            fadeOut(tween(navMotion.scaledDuration(155), easing = SlydeEasing.EmphasizedAccelerate)) +
+                                slideOutHorizontally(tween(navMotion.scaledDuration(185), easing = SlydeEasing.EmphasizedAccelerate)) { w ->
+                                    -(w * (navMotion.navSlideFraction * 0.45f)).toInt()
+                                }
+                        }
+                    }
+                },
+                popEnterTransition = {
+                    if (!navMotion.effectiveAnimationsEnabled) {
+                        EnterTransition.None
+                    } else {
+                        val fromIdx = tabIndexByRoute[initialState.destination.route]
+                        val toIdx = tabIndexByRoute[targetState.destination.route]
+                        if (fromIdx != null && toIdx != null && fromIdx != toIdx) {
+                            val dir = if (toIdx > fromIdx) 1 else -1
+                            fadeIn(tween(navMotion.scaledDuration(195), easing = SlydeEasing.EmphasizedDecelerate)) +
+                                slideInHorizontally(tween(navMotion.scaledDuration(225), easing = SlydeEasing.EmphasizedDecelerate)) { w ->
+                                    (w * navMotion.navSlideFraction).toInt() * dir
+                                }
+                        } else {
+                            fadeIn(tween(navMotion.scaledDuration(185), easing = SlydeEasing.EmphasizedDecelerate)) +
+                                slideInHorizontally(tween(navMotion.scaledDuration(210), easing = SlydeEasing.EmphasizedDecelerate)) { w ->
+                                    -(w * (navMotion.navSlideFraction * 0.45f)).toInt()
+                                }
+                        }
+                    }
+                },
+                popExitTransition = {
+                    if (!navMotion.effectiveAnimationsEnabled) {
+                        ExitTransition.None
+                    } else {
+                        val fromIdx = tabIndexByRoute[initialState.destination.route]
+                        val toIdx = tabIndexByRoute[targetState.destination.route]
+                        if (fromIdx != null && toIdx != null && fromIdx != toIdx) {
+                            val dir = if (toIdx > fromIdx) -1 else 1
+                            fadeOut(tween(navMotion.scaledDuration(160), easing = SlydeEasing.EmphasizedAccelerate)) +
+                                slideOutHorizontally(tween(navMotion.scaledDuration(195), easing = SlydeEasing.EmphasizedAccelerate)) { w ->
+                                    (w * navMotion.navSlideFraction * 0.7f).toInt() * dir
+                                }
+                        } else {
+                            fadeOut(tween(navMotion.scaledDuration(160), easing = SlydeEasing.EmphasizedAccelerate)) +
+                                scaleOut(
+                                    animationSpec = tween(navMotion.scaledDuration(175), easing = SlydeEasing.EmphasizedAccelerate),
+                                    targetScale = 0.982f
+                                ) +
+                                slideOutHorizontally(tween(navMotion.scaledDuration(195), easing = SlydeEasing.EmphasizedAccelerate)) { w ->
+                                    (w * (navMotion.navSlideFraction * 0.65f)).toInt()
+                                }
                         }
                     }
                 },
@@ -1936,40 +1980,58 @@ private fun SlydeFixRoot(
         }
 
         // Fullscreen Universal Audio Player Overlay
+        var retainedAudioState by remember { mutableStateOf<com.example.data.media.AudioPlayerUiState?>(null) }
         if (audioState.isExpanded && audioState.currentTrack != null) {
-            UniversalAudioPlayerScreen(
-                state = audioState,
-                favoriteUris = favoriteUris,
-                playlists = playlists,
-                selectedPlaylistId = selectedPlaylistId,
-                selectedPlaylistTracks = selectedPlaylistTracks,
-                outputDevices = audioOutputDevices,
-                onMinimize = { viewModel.audioPlaybackManager.setExpanded(false) },
-                onStopAndClose = { viewModel.stopAndDismissAudioPlayer() },
-                onTogglePlayPause = { viewModel.audioPlaybackManager.togglePlayPause() },
-                onSeekTo = { viewModel.audioPlaybackManager.seekTo(it) },
-                onSeekBy = { viewModel.audioPlaybackManager.seekBy(it) },
-                onNext = { viewModel.audioPlaybackManager.nextTrack() },
-                onPrevious = { viewModel.audioPlaybackManager.previousTrack() },
-                onSpeedChange = { viewModel.audioPlaybackManager.setSpeed(it) },
-                onCycleRepeat = { viewModel.audioPlaybackManager.cycleRepeatMode() },
-                onToggleShuffle = { viewModel.audioPlaybackManager.toggleShuffle() },
-                onToggleFavorite = { viewModel.toggleFavorite(it) },
-                onShare = { viewModel.shareItems(listOf(it)) },
-                onOpenExternal = { viewModel.openExternally(it) },
-                onPickAnotherFile = { openDocumentLauncher.launch(arrayOf("audio/*", "*/*")) },
-                onJumpToQueueIndex = { viewModel.audioPlaybackManager.jumpToQueueIndex(it) },
-                onRemoveFromQueue = { viewModel.audioPlaybackManager.removeFromQueue(it) },
-                onMoveQueueItem = { from, to -> viewModel.audioPlaybackManager.moveQueueItem(from, to) },
-                onRefreshOutputDevices = { viewModel.refreshAudioOutputDevices() },
-                onSelectOutputDevice = { viewModel.selectAudioOutputDevice(it) },
-                onCreatePlaylist = { name, track -> viewModel.createPlaylistAndOptionallyAdd(name, track) },
-                onSelectPlaylist = { viewModel.selectPlaylist(it) },
-                onPlayPlaylist = { tracks -> viewModel.audioPlaybackManager.playQueue(tracks, 0, expandPlayer = true) },
-                onAddTrackToPlaylist = { pid, track -> viewModel.addTrackToPlaylist(pid, track) },
-                onRemoveTrackFromPlaylist = { pid, uri -> viewModel.removeTrackFromPlaylist(pid, uri) },
-                onDeletePlaylist = { viewModel.deletePlaylist(it) }
-            )
+            retainedAudioState = audioState
+        }
+        val audioPlayerVisible = audioState.isExpanded && audioState.currentTrack != null
+        AnimatedVisibility(
+            visible = audioPlayerVisible,
+            enter = if (viewerMotion.effectiveAnimationsEnabled) {
+                fadeIn(tween(viewerMotion.scaledDuration(210), easing = SlydeEasing.EmphasizedDecelerate)) +
+                    slideInVertically(tween(viewerMotion.scaledDuration(250), easing = SlydeEasing.EmphasizedDecelerate)) { it / 6 }
+            } else EnterTransition.None,
+            exit = if (viewerMotion.effectiveAnimationsEnabled) {
+                fadeOut(tween(viewerMotion.scaledDuration(170), easing = SlydeEasing.EmphasizedAccelerate)) +
+                    slideOutVertically(tween(viewerMotion.scaledDuration(200), easing = SlydeEasing.EmphasizedAccelerate)) { it / 6 }
+            } else ExitTransition.None
+        ) {
+            val activeAudioUiState = if (audioPlayerVisible) audioState else retainedAudioState
+            if (activeAudioUiState?.currentTrack != null) {
+                UniversalAudioPlayerScreen(
+                    state = activeAudioUiState,
+                    favoriteUris = favoriteUris,
+                    playlists = playlists,
+                    selectedPlaylistId = selectedPlaylistId,
+                    selectedPlaylistTracks = selectedPlaylistTracks,
+                    outputDevices = audioOutputDevices,
+                    onMinimize = { viewModel.audioPlaybackManager.setExpanded(false) },
+                    onStopAndClose = { viewModel.stopAndDismissAudioPlayer() },
+                    onTogglePlayPause = { viewModel.audioPlaybackManager.togglePlayPause() },
+                    onSeekTo = { viewModel.audioPlaybackManager.seekTo(it) },
+                    onSeekBy = { viewModel.audioPlaybackManager.seekBy(it) },
+                    onNext = { viewModel.audioPlaybackManager.nextTrack() },
+                    onPrevious = { viewModel.audioPlaybackManager.previousTrack() },
+                    onSpeedChange = { viewModel.audioPlaybackManager.setSpeed(it) },
+                    onCycleRepeat = { viewModel.audioPlaybackManager.cycleRepeatMode() },
+                    onToggleShuffle = { viewModel.audioPlaybackManager.toggleShuffle() },
+                    onToggleFavorite = { viewModel.toggleFavorite(it) },
+                    onShare = { viewModel.shareItems(listOf(it)) },
+                    onOpenExternal = { viewModel.openExternally(it) },
+                    onPickAnotherFile = { openDocumentLauncher.launch(arrayOf("audio/*", "*/*")) },
+                    onJumpToQueueIndex = { viewModel.audioPlaybackManager.jumpToQueueIndex(it) },
+                    onRemoveFromQueue = { viewModel.audioPlaybackManager.removeFromQueue(it) },
+                    onMoveQueueItem = { from, to -> viewModel.audioPlaybackManager.moveQueueItem(from, to) },
+                    onRefreshOutputDevices = { viewModel.refreshAudioOutputDevices() },
+                    onSelectOutputDevice = { viewModel.selectAudioOutputDevice(it) },
+                    onCreatePlaylist = { name, track -> viewModel.createPlaylistAndOptionallyAdd(name, track) },
+                    onSelectPlaylist = { viewModel.selectPlaylist(it) },
+                    onPlayPlaylist = { tracks -> viewModel.audioPlaybackManager.playQueue(tracks, 0, expandPlayer = true) },
+                    onAddTrackToPlaylist = { pid, track -> viewModel.addTrackToPlaylist(pid, track) },
+                    onRemoveTrackFromPlaylist = { pid, uri -> viewModel.removeTrackFromPlaylist(pid, uri) },
+                    onDeletePlaylist = { viewModel.deletePlaylist(it) }
+                )
+            }
         }
     }
 

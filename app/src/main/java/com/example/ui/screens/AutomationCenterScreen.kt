@@ -26,7 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.SlydeAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -320,7 +320,7 @@ private fun CreateAutomationDialog(
     var selectedType by remember { mutableStateOf(AutomationRuleType.DOWNLOAD_ORGANIZER) }
     var customTitle by remember { mutableStateOf(selectedType.label) }
 
-    AlertDialog(
+    SlydeAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Create Automation Rule") },
         text = {

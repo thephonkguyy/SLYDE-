@@ -27,7 +27,6 @@ import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,9 +79,8 @@ fun VaultPasscodeUnlockDialog(
     var input by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    SlydeAlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
         icon = {
             Icon(
                 imageVector = if (isPinMode) Icons.Outlined.Pin else Icons.Outlined.Password,
@@ -176,9 +174,8 @@ fun VaultConfigurePasscodeDialog(
     val tooShort = first.isNotEmpty() && first.length < minLen
     val valid = first.length >= minLen && first == confirm
 
-    AlertDialog(
+    SlydeAlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
         icon = {
             Icon(
                 imageVector = if (isPinMode) Icons.Outlined.Pin else Icons.Outlined.Password,
@@ -281,9 +278,8 @@ fun VaultRecoveryKeyGeneratedDialog(
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    SlydeAlertDialog(
         onDismissRequest = onDone,
-        shape = RoundedCornerShape(24.dp),
         icon = {
             Icon(Icons.Outlined.Key, contentDescription = null, tint = AccentWarning)
         },
@@ -340,9 +336,8 @@ fun VaultRecoverUnlockDialog(
 ) {
     var code by remember { mutableStateOf("") }
 
-    AlertDialog(
+    SlydeAlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
         icon = { Icon(Icons.Outlined.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
         title = { Text("Recover Private Vault") },
         text = {
@@ -393,9 +388,8 @@ fun VaultStrictBindingWarningDialog(
     onDismiss: () -> Unit,
     onConfirmEnable: () -> Unit
 ) {
-    AlertDialog(
+    SlydeAlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
         icon = { Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AccentWarning) },
         title = { Text("Tie Vault strictly to biometrics?") },
         text = {

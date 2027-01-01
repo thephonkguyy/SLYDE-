@@ -31,7 +31,7 @@ import androidx.compose.material.icons.outlined.Pin
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.SlydeAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -150,7 +150,7 @@ fun VaultSettingsScreen(
                 state = vaultSettingsListState,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).testTag("vault_settings_list")
             ) {
                 // Hardware & Storage Status
                 item(key = "vs_status") {
@@ -512,9 +512,9 @@ fun VaultSettingsScreen(
     }
 
     if (showResetSecurityConfirm) {
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { showResetSecurityConfirm = false },
-            shape = RoundedCornerShape(22.dp),
+            cornerRadius = 22.dp,
             title = { Text("Reset Vault Lock?") },
             text = {
                 Text(
@@ -540,9 +540,9 @@ fun VaultSettingsScreen(
     }
 
     if (showDeleteAllConfirm) {
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { showDeleteAllConfirm = false },
-            shape = RoundedCornerShape(22.dp),
+            cornerRadius = 22.dp,
             title = { Text("Delete All Vault Files?") },
             text = {
                 Text(

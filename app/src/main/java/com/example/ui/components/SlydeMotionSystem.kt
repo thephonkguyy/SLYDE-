@@ -20,13 +20,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -278,6 +286,7 @@ fun SlydePremiumDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
                 .background(Color.Black.copy(alpha = (if (glass.isDark) 0.56f else 0.36f) * backdropAlpha))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -314,3 +323,90 @@ fun SlydePremiumDialog(
         }
     }
 }
+
+/**
+ * Motion-aware AlertDialog backed by [SlydePremiumDialog].
+ * Provides consistent spring scale+fade entrance, dimmed backdrop, keyboard-safe padding,
+ * and bounded scrollable body support while keeping compact dimensions.
+ */
+@Composable
+fun SlydeAlertDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: @Composable (() -> Unit)? = null,
+    icon: @Composable (() -> Unit)? = null,
+    title: @Composable (() -> Unit)? = null,
+    text: @Composable (() -> Unit)? = null,
+    cornerRadius: Dp = 24.dp,
+    maxWidth: Dp = 420.dp,
+    dismissOnBackPress: Boolean = true,
+    dismissOnClickOutside: Boolean = true
+) {
+    SlydePremiumDialog(
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        cornerRadius = cornerRadius,
+        maxWidth = maxWidth,
+        dismissOnBackPress = dismissOnBackPress,
+        dismissOnClickOutside = dismissOnClickOutside
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (icon != null || title != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (icon != null) {
+                        Box(contentAlignment = Alignment.Center) {
+                            icon()
+                        }
+                    }
+                    if (title != null) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            ProvideTextStyle(
+                                value = MaterialTheme.typography.titleLarge.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            ) {
+                                title()
+                            }
+                        }
+                    }
+                }
+            }
+            if (text != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    ProvideTextStyle(
+                        value = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    ) {
+                        text()
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                dismissButton?.invoke()
+                confirmButton()
+            }
+        }
+    }
+}
+

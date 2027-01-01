@@ -25,7 +25,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.SlydeAlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -234,7 +234,7 @@ fun NotificationHistoryScreen(
     }
 
     if (confirmClearAll) {
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { confirmClearAll = false },
             title = { Text("Clear notification history?") },
             text = { Text("This permanently removes all saved alert records from SLYDE. System tray notifications are unaffected.") },

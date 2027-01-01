@@ -2,6 +2,12 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -9,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +82,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -95,6 +104,8 @@ import com.example.ui.components.SelectionOverlayBadge
 import com.example.ui.components.SlydeGridScrollbar
 import com.example.ui.components.SlydeVerticalScrollbar
 import com.example.ui.components.SortDropdownMenu
+import com.example.ui.components.LocalSlydeMotion
+import com.example.ui.components.SlydeEasing
 import com.example.ui.components.slydeGridItemMotion
 import com.example.ui.components.slydeListItemMotion
 import com.example.ui.theme.CatVideoColor
@@ -522,7 +533,30 @@ fun GalleryScreen(
                 val cols = if (activeTab == 1) gridColumns.coerceAtMost(3) else gridColumns.coerceIn(2, 4)
                 val activeGridState = if (activeTab == 0) imageGridState else videoGridState
                 val bottomInset = contentPadding.calculateBottomPadding() + if (selectionMode) 156.dp else 104.dp
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                var pinchScale by remember { mutableFloatStateOf(1f) }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .pointerInput(gridColumns) {
+                            detectTransformGestures { _, _, zoom, _ ->
+                                pinchScale *= zoom
+                                if (pinchScale > 1.25f) {
+                                    val newCols = (gridColumns - 1).coerceIn(2, 5)
+                                    if (newCols != gridColumns) {
+                                        onGridColumnsChange(newCols)
+                                    }
+                                    pinchScale = 1f
+                                } else if (pinchScale < 0.80f) {
+                                    val newCols = (gridColumns + 1).coerceIn(2, 5)
+                                    if (newCols != gridColumns) {
+                                        onGridColumnsChange(newCols)
+                                    }
+                                    pinchScale = 1f
+                                }
+                            }
+                        }
+                ) {
                     LazyVerticalGrid(
                         state = activeGridState,
                         columns = GridCells.Fixed(cols),
@@ -544,6 +578,11 @@ fun GalleryScreen(
                                 }
                             }
                             val isHiddenForReturn = item.stableKey == hiddenThumbnailKey
+                            val selectionBorderColor by animateColorAsState(
+                                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                animationSpec = LocalSlydeMotion.current.buttonSpring(),
+                                label = "gallerySelectionBorder"
+                            )
                             Box(
                                 modifier = Modifier
                                     .aspectRatio(if (activeTab == 0) 1f else 1.35f)
@@ -564,12 +603,12 @@ fun GalleryScreen(
                                     .graphicsLayer {
                                         alpha = if (isHiddenForReturn) 0f else 1f
                                     }
-                                .clip(RoundedCornerShape(14.dp))
-                                .border(
-                                    width = if (isSelected) 2.5.dp else 0.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                    shape = RoundedCornerShape(14.dp)
-                                )
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(
+                                        width = if (isSelected) 2.5.dp else 0.dp,
+                                        color = selectionBorderColor,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
                                 .combinedClickable(
                                     onClick = {
                                         if (selectionMode) {
@@ -750,10 +789,17 @@ fun GalleryScreen(
             }
         }
 
+        val barMotion = LocalSlydeMotion.current
         AnimatedVisibility(
             visible = selectionMode,
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it },
+            enter = if (barMotion.effectiveAnimationsEnabled) {
+                fadeIn(tween(barMotion.scaledDuration(170), easing = SlydeEasing.EmphasizedDecelerate)) +
+                    slideInVertically(tween(barMotion.scaledDuration(200), easing = SlydeEasing.EmphasizedDecelerate)) { it / 2 }
+            } else EnterTransition.None,
+            exit = if (barMotion.effectiveAnimationsEnabled) {
+                fadeOut(tween(barMotion.scaledDuration(140), easing = SlydeEasing.EmphasizedAccelerate)) +
+                    slideOutVertically(tween(barMotion.scaledDuration(165), easing = SlydeEasing.EmphasizedAccelerate)) { it / 2 }
+            } else ExitTransition.None,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = contentPadding.calculateBottomPadding() + 78.dp)

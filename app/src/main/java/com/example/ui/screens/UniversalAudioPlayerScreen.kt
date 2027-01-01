@@ -57,7 +57,7 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.SlydeAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -784,7 +784,7 @@ fun UniversalAudioPlayerScreen(
     }
 
     if (showInfoDialog) {
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { showInfoDialog = false },
             title = { Text("Audio Track Details") },
             text = {

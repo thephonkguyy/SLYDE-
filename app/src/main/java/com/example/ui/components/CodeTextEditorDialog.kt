@@ -31,7 +31,6 @@ import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -523,7 +522,7 @@ fun CodeTextEditorDialog(
     }
 
     if (showDiscardConfirm) {
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { showDiscardConfirm = false },
             title = { Text("Discard Unsaved Changes?") },
             text = { Text("Your edits to $title have not been staged yet.") },

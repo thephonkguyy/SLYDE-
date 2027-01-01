@@ -84,7 +84,7 @@ object SlydeNavigator {
         navController: NavController,
         fallbackRoute: String = Routes.HOME
     ): Boolean {
-        if (navController.popBackStack()) {
+        if (navController.previousBackStackEntry != null && navController.popBackStack()) {
             return true
         }
         val currentRoute = navController.currentDestination?.route

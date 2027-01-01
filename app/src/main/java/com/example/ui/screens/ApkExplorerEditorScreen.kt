@@ -56,7 +56,7 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Preview
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.SlydeAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -96,6 +96,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import com.example.data.installer.ApkEditPlan
 import com.example.data.installer.ApkEditorEngine
@@ -179,10 +180,14 @@ fun ApkExplorerEditorScreen(
     var currentDir by remember(item.uri) { mutableStateOf("") }
     var selectedEntries by remember(item.uri) { mutableStateOf<Set<String>>(emptySet()) }
     var selectionMode by remember(item.uri) { mutableStateOf(false) }
+    var prepJob by remember(item.uri) { mutableStateOf<Job?>(null) }
+    var rebuildJob by remember(item.uri) { mutableStateOf<Job?>(null) }
     DisposableEffect(Unit) {
         onDispose {
             selectedEntries = emptySet()
             selectionMode = false
+            prepJob?.cancel()
+            rebuildJob?.cancel()
         }
     }
 
@@ -321,7 +326,8 @@ fun ApkExplorerEditorScreen(
         prepProgress = 0.25f
         prepMessage = "Preparing APK package…"
 
-        val job = launch(Dispatchers.IO) {
+        prepJob?.cancel()
+        prepJob = launch(Dispatchers.IO) {
             runCatching {
                 coroutineContext.ensureActive()
                 prepState = ApkPrepState.VALIDATING
@@ -908,7 +914,8 @@ fun ApkExplorerEditorScreen(
                                             OutlinedButton(
                                                 onClick = {
                                                     error = null
-                                                    scope.launch {
+                                                    prepJob?.cancel()
+                                                    prepJob = scope.launch(Dispatchers.IO) {
                                                         prepState = ApkPrepState.PREPARING
                                                         prepProgress = 0.25f
                                                         prepMessage = "Preparing APK package…"
@@ -919,7 +926,9 @@ fun ApkExplorerEditorScreen(
                                                                 snapshot = snap
                                                             }
                                                             .onFailure { err ->
-                                                                error = err.message ?: "Unable to read APK package."
+                                                                if (err !is kotlinx.coroutines.CancellationException) {
+                                                                    error = err.message ?: "Unable to read APK package."
+                                                                }
                                                             }
                                                     }
                                                 },
@@ -968,6 +977,8 @@ fun ApkExplorerEditorScreen(
                                         Spacer(modifier = Modifier.height(8.dp))
                                         OutlinedButton(
                                             onClick = {
+                                                prepJob?.cancel()
+                                                prepJob = null
                                                 snapshot?.let { if (it.isTemporarySourceCopy) runCatching { it.stagedSourceFile.delete() } }
                                                 onBack()
                                             },
@@ -1159,7 +1170,8 @@ fun ApkExplorerEditorScreen(
                                         isRebuilding = true
                                         rebuildProgress = 0f
                                         rebuildStage = "Validating modifications..."
-                                        scope.launch {
+                                        rebuildJob?.cancel()
+                                        rebuildJob = scope.launch {
                                             val outDir = ApkEditorEngine.getDefaultRebuildOutputDir(context)
                                             val res = ApkEditorEngine.rebuildToNewFile(
                                                 sourceFile = src,
@@ -1402,12 +1414,11 @@ fun ApkExplorerEditorScreen(
 
     // Preview Changes Dialog
     if (showChangesPreviewDialog) {
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { showChangesPreviewDialog = false },
             title = { Text("Staged Changes (${editPlan.changeCount})") },
             text = {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (editedTextEntries.isNotEmpty()) {
@@ -1454,7 +1465,7 @@ fun ApkExplorerEditorScreen(
             "${((entry.compressedBytes * 100L) / entry.sizeBytes).coerceIn(0L, 100L)}%"
         } else "—"
         val methodLabel = if (entry.method == ZipEntry.STORED) "STORED (uncompressed)" else "DEFLATED"
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { infoEntry = null },
             title = { Text("Entry Information") },
             text = {
@@ -1475,7 +1486,7 @@ fun ApkExplorerEditorScreen(
 
     // Rename Entry Dialog
     renamingEntryName?.let { origName ->
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { renamingEntryName = null },
             title = { Text("Rename Entry") },
             text = {
@@ -1506,7 +1517,7 @@ fun ApkExplorerEditorScreen(
 
     // Add Folder Dialog
     if (showAddFolderDialog) {
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { showAddFolderDialog = false },
             title = { Text("Add Folder") },
             text = {

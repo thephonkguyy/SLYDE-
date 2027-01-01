@@ -39,8 +39,11 @@ import com.example.data.installer.InstalledAppApkPreparer
 import com.example.data.installer.PreparedAppPackage
 import com.example.model.FileFormatUtils
 import com.example.ui.components.GlassCard
+import com.example.ui.components.SlydePremiumDialog
 import com.example.ui.theme.LocalGlassTokens
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -166,6 +169,12 @@ fun ApkEditorWorkspaceScreen(
     var searchQuery by remember { mutableStateOf("") }
     var appFilter by remember { mutableStateOf(AppFilter.USER) }
     var preparingStatus by remember { mutableStateOf<String?>(null) }
+    var prepJob by remember { mutableStateOf<Job?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            prepJob?.cancel()
+        }
+    }
 
     var exportedApks by remember { mutableStateOf<List<File>>(emptyList()) }
     var exportedBundles by remember { mutableStateOf<List<File>>(emptyList()) }
@@ -240,7 +249,8 @@ fun ApkEditorWorkspaceScreen(
     }
 
     fun prepareAndOpenApp(item: InstalledAppItem) {
-        scope.launch {
+        prepJob?.cancel()
+        prepJob = scope.launch {
             preparingStatus = "Preparing working copy for ${item.appName}..."
             val result = InstalledAppApkPreparer.prepareWorkingCopy(context, item.packageName) { statusMsg ->
                 preparingStatus = statusMsg
@@ -261,7 +271,7 @@ fun ApkEditorWorkspaceScreen(
                 projects = loadApkProjects(context)
                 onOpenApkFile(prepared.workingFile)
             }.onFailure { err ->
-                scope.launch {
+                if (err !is CancellationException) {
                     snackbarHostState.showSnackbar(err.message ?: "Failed to prepare APK working copy.")
                 }
             }
@@ -779,33 +789,45 @@ fun ApkEditorWorkspaceScreen(
                 }
             }
 
-            if (preparingStatus != null) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = Color.Black.copy(alpha = 0.6f)
+            preparingStatus?.let { statusMessage ->
+                SlydePremiumDialog(
+                    onDismissRequest = {
+                        prepJob?.cancel()
+                        prepJob = null
+                        preparingStatus = null
+                    },
+                    maxWidth = 360.dp,
+                    dismissOnBackPress = true,
+                    dismissOnClickOutside = false
                 ) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        GlassCard(
-                            cornerRadius = 20.dp,
-                            contentPadding = PaddingValues(24.dp)
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                CircularProgressIndicator()
-                                Text(
-                                    text = preparingStatus.orEmpty(),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                )
-                                Text(
-                                    text = "Creating isolated working copy...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(34.dp), strokeWidth = 3.dp)
+                        Text(
+                            text = statusMessage,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        Text(
+                            text = "Creating isolated working copy...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        TextButton(
+                            onClick = {
+                                prepJob?.cancel()
+                                prepJob = null
+                                preparingStatus = null
                             }
+                        ) {
+                            Text("Cancel")
                         }
                     }
                 }

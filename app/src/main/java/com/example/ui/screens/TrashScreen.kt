@@ -21,7 +21,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.AutoDelete
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.RestoreFromTrash
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.SlydeAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -204,7 +204,7 @@ fun TrashScreen(
     }
 
     if (showEmptyConfirm) {
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { showEmptyConfirm = false },
             title = { Text("Empty Trash?") },
             text = {

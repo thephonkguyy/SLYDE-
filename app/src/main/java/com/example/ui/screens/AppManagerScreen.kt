@@ -47,10 +47,13 @@ import com.example.data.installer.PreparedAppPackage
 import com.example.model.FileFormatUtils
 import com.example.ui.components.AmbientBackdrop
 import com.example.ui.components.GlassCard
+import com.example.ui.components.SlydePremiumDialog
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.LocalGlassTokens
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -95,6 +98,12 @@ fun AppManagerScreen(
     var filterType by remember { mutableStateOf<AppFilter>(AppFilter.USER) }
     var selectedApp by remember { mutableStateOf<InstalledAppItem?>(null) }
     var preparingStatus by remember { mutableStateOf<String?>(null) }
+    var prepJob by remember { mutableStateOf<Job?>(null) }
+    DisposableEffect(Unit) {
+        onDispose {
+            prepJob?.cancel()
+        }
+    }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -355,7 +364,8 @@ fun AppManagerScreen(
                 onEditApplication = {
                     selectedApp = null
                     preparingStatus = "Preparing working copy of ${currentApp.appName}…"
-                    scope.launch {
+                    prepJob?.cancel()
+                    prepJob = scope.launch {
                         val result = InstalledAppApkPreparer.prepareWorkingCopy(
                             context = context,
                             packageName = currentApp.packageName,
@@ -370,9 +380,11 @@ fun AppManagerScreen(
                             }
                             onEditApplication(prepared.workingFile)
                         }.onFailure { err ->
-                            snackbarHostState.showSnackbar(
-                                err.message ?: "Unable to prepare APK working copy for ${currentApp.appName}."
-                            )
+                            if (err !is CancellationException) {
+                                snackbarHostState.showSnackbar(
+                                    err.message ?: "Unable to prepare APK working copy for ${currentApp.appName}."
+                                )
+                            }
                         }
                     }
                 },
@@ -406,20 +418,54 @@ fun AppManagerScreen(
     }
 
     preparingStatus?.let { statusMessage ->
-        AlertDialog(
-            onDismissRequest = {},
-            confirmButton = {},
-            title = { Text("Preparing APK Editor") },
-            text = {
+        SlydePremiumDialog(
+            onDismissRequest = {
+                prepJob?.cancel()
+                prepJob = null
+                preparingStatus = null
+            },
+            maxWidth = 360.dp,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Preparing APK Editor",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                    Text(statusMessage, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = statusMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = {
+                            prepJob?.cancel()
+                            prepJob = null
+                            preparingStatus = null
+                        }
+                    ) {
+                        Text("Cancel")
+                    }
                 }
             }
-        )
+        }
     }
 }
 

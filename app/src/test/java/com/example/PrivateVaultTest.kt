@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Base64
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.storage.FileSystemRepository
 import com.example.data.storage.StoragePrivacyPolicy
@@ -432,7 +434,9 @@ class PrivateVaultTest {
             }
         }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("vault_strict_binding_switch").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("vault_settings_list")
+            .performScrollToNode(hasTestTag("vault_strict_binding_switch"))
+        composeTestRule.onNodeWithTag("vault_strict_binding_switch").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Tie Vault strictly to biometrics?").assertIsDisplayed()
         composeTestRule.onNodeWithTag("vault_confirm_strict_binding").performClick()

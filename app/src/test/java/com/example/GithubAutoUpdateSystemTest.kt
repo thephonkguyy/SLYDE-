@@ -430,7 +430,7 @@ class GithubAutoUpdateSystemTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("app_updates_list")
+        composeRule.onNodeWithTag("whats_new_list")
             .performScrollToNode(hasTestTag("update_status_card"))
         composeRule.onNodeWithText("Installed Version").assertIsDisplayed()
         composeRule.onNodeWithText("Latest Version").assertIsDisplayed()
@@ -439,7 +439,7 @@ class GithubAutoUpdateSystemTest {
         composeRule.onNodeWithText("Last Checked").assertIsDisplayed()
         composeRule.onNodeWithTag("download_update_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("check_for_updates_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("app_updates_list")
+        composeRule.onNodeWithTag("whats_new_list")
             .performScrollToNode(hasTestTag("update_release_notes_card"))
         composeRule.onNodeWithTag("update_release_notes_card").assertIsDisplayed()
     }

@@ -1,6 +1,12 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -75,6 +81,8 @@ import com.example.ui.components.SelectionOverlayBadge
 import com.example.ui.components.SlydeGridScrollbar
 import com.example.ui.components.SlydeVerticalScrollbar
 import com.example.ui.components.SortDropdownMenu
+import com.example.ui.components.LocalSlydeMotion
+import com.example.ui.components.SlydeEasing
 import com.example.ui.components.slydeGridItemMotion
 import com.example.ui.components.slydeListItemMotion
 
@@ -289,6 +297,11 @@ fun ImagesScreen(
                                 }
                             }
                             val isHiddenForReturn = image.stableKey == hiddenThumbnailKey
+                            val gridBorderColor by animateColorAsState(
+                                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                animationSpec = LocalSlydeMotion.current.buttonSpring(),
+                                label = "imagesGridBorder"
+                            )
                             Box(
                                 modifier = Modifier
                                     .aspectRatio(1f)
@@ -306,11 +319,11 @@ fun ImagesScreen(
                                     )
                                     .graphicsLayer { alpha = if (isHiddenForReturn) 0f else 1f }
                                     .clip(RoundedCornerShape(14.dp))
-                                .border(
-                                    width = if (isSelected) 2.5.dp else 0.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                    shape = RoundedCornerShape(14.dp)
-                                )
+                                    .border(
+                                        width = if (isSelected) 2.5.dp else 0.dp,
+                                        color = gridBorderColor,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
                                 .combinedClickable(
                                     onClick = {
                                         if (selectionMode) {
@@ -378,16 +391,21 @@ fun ImagesScreen(
                         items(sortedImages, key = { it.stableKey }) { image ->
                             val isSelected = image.stableKey in selectedIds
                             var menuExpanded by remember { mutableStateOf(false) }
+                            val listBorderColor by animateColorAsState(
+                                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                animationSpec = LocalSlydeMotion.current.buttonSpring(),
+                                label = "imagesListBorder"
+                            )
                             GlassCard(
                                 cornerRadius = 16.dp,
                                 contentPadding = PaddingValues(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
                                 modifier = Modifier
                                     .slydeListItemMotion(listState, image.stableKey)
                                     .border(
-                                    width = if (isSelected) 1.5.dp else 0.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                    shape = RoundedCornerShape(16.dp)
-                                )
+                                        width = if (isSelected) 1.5.dp else 0.dp,
+                                        color = listBorderColor,
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
                                 .combinedClickable(
                                     onClick = {
                                         if (selectionMode) {
@@ -490,10 +508,17 @@ fun ImagesScreen(
             }
         }
 
+        val barMotion = LocalSlydeMotion.current
         AnimatedVisibility(
             visible = selectionMode,
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it },
+            enter = if (barMotion.effectiveAnimationsEnabled) {
+                fadeIn(tween(barMotion.scaledDuration(170), easing = SlydeEasing.EmphasizedDecelerate)) +
+                    slideInVertically(tween(barMotion.scaledDuration(200), easing = SlydeEasing.EmphasizedDecelerate)) { it / 2 }
+            } else EnterTransition.None,
+            exit = if (barMotion.effectiveAnimationsEnabled) {
+                fadeOut(tween(barMotion.scaledDuration(140), easing = SlydeEasing.EmphasizedAccelerate)) +
+                    slideOutVertically(tween(barMotion.scaledDuration(165), easing = SlydeEasing.EmphasizedAccelerate)) { it / 2 }
+            } else ExitTransition.None,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = contentPadding.calculateBottomPadding() + 8.dp)

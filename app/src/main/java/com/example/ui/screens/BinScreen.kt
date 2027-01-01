@@ -39,7 +39,7 @@ import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.SelectAll
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.SlydeAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -528,9 +528,8 @@ fun BinScreen(
     // Permanent Deletion Confirmation Dialog
     pendingDeleteConfirmItems?.let { itemsToDelete ->
         val recoverBytes = remember(itemsToDelete) { itemsToDelete.sumOf { it.sizeBytes } }
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { pendingDeleteConfirmItems = null },
-            shape = RoundedCornerShape(24.dp),
             icon = {
                 Icon(Icons.Outlined.DeleteForever, contentDescription = null, tint = AccentDanger, modifier = Modifier.size(30.dp))
             },
@@ -606,7 +605,7 @@ fun BinScreen(
     }
 
     if (showEmptyQueueDialog) {
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { showEmptyQueueDialog = false },
             title = { Text("Clear this list?") },
             text = {
@@ -631,9 +630,8 @@ fun BinScreen(
     deletionResult?.let { result ->
         val retryableCount = (result.failedOutcomes + result.cancelledOutcomes).count { it.canRetry }
         val nonSuccessItems = result.failedOutcomes + result.cancelledOutcomes
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = onDismissDeletionResult,
-            shape = RoundedCornerShape(24.dp),
             icon = {
                 Icon(
                     imageVector = when {

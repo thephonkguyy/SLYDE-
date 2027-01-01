@@ -965,11 +965,18 @@ fun ImageViewerScreen(
             }
         }
 
+        val chromeMotion = com.example.ui.components.LocalSlydeMotion.current
         // Minimal Floating Top Toolbar
         AnimatedVisibility(
             visible = showChrome,
-            enter = fadeIn(tween(200)) + slideInVertically(tween(220)) { -it / 2 },
-            exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { -it / 2 },
+            enter = if (chromeMotion.effectiveAnimationsEnabled) {
+                fadeIn(tween(chromeMotion.scaledDuration(190), easing = com.example.ui.components.SlydeEasing.EmphasizedDecelerate)) +
+                    slideInVertically(tween(chromeMotion.scaledDuration(210), easing = com.example.ui.components.SlydeEasing.EmphasizedDecelerate)) { -it / 2 }
+            } else androidx.compose.animation.EnterTransition.None,
+            exit = if (chromeMotion.effectiveAnimationsEnabled) {
+                fadeOut(tween(chromeMotion.scaledDuration(165), easing = com.example.ui.components.SlydeEasing.EmphasizedAccelerate)) +
+                    slideOutVertically(tween(chromeMotion.scaledDuration(185), easing = com.example.ui.components.SlydeEasing.EmphasizedAccelerate)) { -it / 2 }
+            } else androidx.compose.animation.ExitTransition.None,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .graphicsLayer { alpha = chromeAlpha }
@@ -1130,8 +1137,14 @@ fun ImageViewerScreen(
         // Single Premium Floating Bottom Capsule Toolbar
         AnimatedVisibility(
             visible = showChrome,
-            enter = fadeIn(tween(200)) + slideInVertically(tween(220)) { it / 2 },
-            exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { it / 2 },
+            enter = if (chromeMotion.effectiveAnimationsEnabled) {
+                fadeIn(tween(chromeMotion.scaledDuration(190), easing = com.example.ui.components.SlydeEasing.EmphasizedDecelerate)) +
+                    slideInVertically(tween(chromeMotion.scaledDuration(210), easing = com.example.ui.components.SlydeEasing.EmphasizedDecelerate)) { it / 2 }
+            } else androidx.compose.animation.EnterTransition.None,
+            exit = if (chromeMotion.effectiveAnimationsEnabled) {
+                fadeOut(tween(chromeMotion.scaledDuration(165), easing = com.example.ui.components.SlydeEasing.EmphasizedAccelerate)) +
+                    slideOutVertically(tween(chromeMotion.scaledDuration(185), easing = com.example.ui.components.SlydeEasing.EmphasizedAccelerate)) { it / 2 }
+            } else androidx.compose.animation.ExitTransition.None,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .graphicsLayer { alpha = chromeAlpha }

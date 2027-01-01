@@ -18,11 +18,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -48,6 +52,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -85,7 +90,9 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material3.AlertDialog
+import com.example.ui.components.LocalSlydeMotion
+import com.example.ui.components.SlydeAlertDialog
+import com.example.ui.components.SlydeEasing
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -582,21 +589,37 @@ fun VideoPlayerScreen(
 
     BackHandler(onBack = exitPlayer)
 
-    val exoPlayer = remember(item.uri, instantMode) {
-        val base = if (instantMode) {
+    val latestItem by rememberUpdatedState(item)
+    val exoPlayer = remember(instantMode) {
+        if (instantMode) {
             MediaDecoderModule.createInstantVideoPlayer(context)
         } else {
             MediaDecoderModule.createVideoPlayer(context)
         }
-        base.apply {
-            setMediaItem(MediaItem.fromUri(item.uri))
-            repeatMode = resolveExoRepeatMode(replayMode)
-            playbackParameters = PlaybackParameters(playbackSpeed)
-            trackSelectionParameters = trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !settings.preferSubtitles)
-                .build()
-            prepare()
-            playWhenReady = true
+    }
+
+    LaunchedEffect(exoPlayer, item.uri) {
+        firstFrameRendered = false
+        hasEnded = false
+        errorMessage = null
+        appliedSavedPosition = false
+        pendingSavedPositionMs = 0L
+        exoPlayer.setMediaItem(MediaItem.fromUri(item.uri))
+        exoPlayer.repeatMode = resolveExoRepeatMode(replayMode)
+        exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed)
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !settings.preferSubtitles)
+            .build()
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+    }
+
+    DisposableEffect(exoPlayer, item.uri) {
+        val currentUri = item.uri.toString()
+        onDispose {
+            if (settings.rememberPlaybackPosition && exoPlayer.duration > 0L) {
+                onSavePosition(currentUri, exoPlayer.currentPosition, exoPlayer.duration)
+            }
         }
     }
 
@@ -703,7 +726,7 @@ fun VideoPlayerScreen(
                         if (rawDur > 0L) positionMs = rawDur
                     }
                     if (settings.rememberPlaybackPosition && rawDur > 0L) {
-                        onSavePosition(item.uri.toString(), rawDur, rawDur)
+                        onSavePosition(latestItem.uri.toString(), rawDur, rawDur)
                     }
                 } else if (playbackState == Player.STATE_READY) {
                     hasEnded = false
@@ -719,15 +742,16 @@ fun VideoPlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val ext = latestItem.extension.ifEmpty { "video" }
                 errorMessage = when (error.errorCode) {
                     PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
                     PlaybackException.ERROR_CODE_DECODING_FAILED,
                     PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
                     PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ->
-                        "This device's hardware/software decoder does not support the codec in this .${item.extension.ifEmpty { "video" }} file."
+                        "This device's hardware/software decoder does not support the codec in this .$ext file."
                     PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
                     PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ->
-                        "Unsupported or damaged container format (.${item.extension.ifEmpty { "video" }})."
+                        "Unsupported or damaged container format (.$ext)."
                     else ->
                         "Playback failed: ${error.localizedMessage ?: "Unsupported or corrupt media stream"}"
                 }
@@ -738,9 +762,6 @@ fun VideoPlayerScreen(
             activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         onDispose {
-            if (settings.rememberPlaybackPosition && exoPlayer.duration > 0L) {
-                onSavePosition(item.uri.toString(), exoPlayer.currentPosition, exoPlayer.duration)
-            }
             exoPlayer.removeListener(listener)
             openAnimJob?.cancel()
             closeAnimJob?.cancel()
@@ -1117,11 +1138,18 @@ fun VideoPlayerScreen(
                 }
         )
 
+        val playerMotion = LocalSlydeMotion.current
         // 2x Playback Indicator Pill
         AnimatedVisibility(
             visible = (is2xTemporaryActive || is2xLockedActive) && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = if (playerMotion.effectiveAnimationsEnabled) {
+                fadeIn(tween(playerMotion.scaledDuration(140), easing = SlydeEasing.EmphasizedDecelerate)) +
+                    scaleIn(animationSpec = playerMotion.buttonSpring(), initialScale = 0.92f)
+            } else EnterTransition.None,
+            exit = if (playerMotion.effectiveAnimationsEnabled) {
+                fadeOut(tween(playerMotion.scaledDuration(115), easing = SlydeEasing.EmphasizedAccelerate)) +
+                    scaleOut(tween(playerMotion.scaledDuration(115)), targetScale = 0.92f)
+            } else ExitTransition.None,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = 56.dp)
@@ -1181,8 +1209,14 @@ fun VideoPlayerScreen(
         // Temporary Volume / Brightness Indicator Pill
         AnimatedVisibility(
             visible = gestureHudLabel != null && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = if (playerMotion.effectiveAnimationsEnabled) {
+                fadeIn(tween(playerMotion.scaledDuration(130), easing = SlydeEasing.EmphasizedDecelerate)) +
+                    scaleIn(animationSpec = playerMotion.buttonSpring(), initialScale = 0.92f)
+            } else EnterTransition.None,
+            exit = if (playerMotion.effectiveAnimationsEnabled) {
+                fadeOut(tween(playerMotion.scaledDuration(120), easing = SlydeEasing.EmphasizedAccelerate)) +
+                    scaleOut(tween(playerMotion.scaledDuration(120)), targetScale = 0.94f)
+            } else ExitTransition.None,
             modifier = Modifier.align(Alignment.Center)
         ) {
             Surface(
@@ -1332,8 +1366,12 @@ fun VideoPlayerScreen(
         // Player Controls Overlay
         AnimatedVisibility(
             visible = showControls && errorMessage == null && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = if (playerMotion.effectiveAnimationsEnabled) {
+                fadeIn(tween(playerMotion.scaledDuration(180), easing = SlydeEasing.EmphasizedDecelerate))
+            } else EnterTransition.None,
+            exit = if (playerMotion.effectiveAnimationsEnabled) {
+                fadeOut(tween(playerMotion.scaledDuration(155), easing = SlydeEasing.EmphasizedAccelerate))
+            } else ExitTransition.None,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = if (isAnimatingClose) 0f else transChromeAlpha }
@@ -1745,15 +1783,12 @@ fun VideoPlayerScreen(
 
     if (showSpeedDialog) {
         val speeds = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f, 4.0f)
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { showSpeedDialog = false },
             title = { Text("Playback Speed (0.25x – 4x)") },
             text = {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     speeds.forEach { speed ->
@@ -1816,36 +1851,99 @@ fun VideoPlayerScreen(
 
     if (showAudioTrackDialog) {
         val audioGroups = currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { showAudioTrackDialog = false },
             title = { Text("Audio Track") },
             text = {
                 if (audioGroups.isEmpty()) {
                     Text("Only the default audio track is available.")
                 } else {
-                    Column {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         audioGroups.forEachIndexed { gIdx, group ->
                             for (tIdx in 0 until group.length) {
                                 val fmt = group.getTrackFormat(tIdx)
                                 val label = fmt.label ?: fmt.language?.uppercase() ?: "Track ${gIdx + 1}.${tIdx + 1}"
-                                Row(
+                                val isSelected = group.isTrackSelected(tIdx)
+                                val details = buildString {
+                                    if (fmt.sampleRate > 0) append("${fmt.sampleRate / 1000} kHz • ")
+                                    if (fmt.channelCount > 0) append("${fmt.channelCount} ch • ")
+                                    if (fmt.bitrate > 0) append("${fmt.bitrate / 1000} kbps • ")
+                                    append(fmt.codecs ?: fmt.sampleMimeType ?: "")
+                                }.trimEnd(' ', '•')
+
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable {
+                                            val currentPos = exoPlayer.currentPosition
+                                            val currentSpeed = exoPlayer.playbackParameters.speed
                                             exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                                                 .buildUpon()
                                                 .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, tIdx))
                                                 .build()
+                                            exoPlayer.seekTo(currentPos)
+                                            exoPlayer.setPlaybackSpeed(currentSpeed)
                                             showAudioTrackDialog = false
                                         }
-                                        .padding(vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(label)
-                                    if (group.isTrackSelected(tIdx)) {
-                                        Text("Active", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 10.dp, horizontal = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (details.isNotBlank()) {
+                                                Text(
+                                                    text = details,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Box(
+                                            modifier = Modifier.widthIn(min = 64.dp),
+                                            contentAlignment = Alignment.CenterEnd
+                                        ) {
+                                            if (isSelected) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                                ) {
+                                                    Text(
+                                                        text = "Active",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1859,18 +1957,22 @@ fun VideoPlayerScreen(
 
     if (showSubtitleDialog) {
         val textGroups = currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
-        AlertDialog(
+        SlydeAlertDialog(
             onDismissRequest = { showSubtitleDialog = false },
             title = { Text("Subtitles & Sync") },
             text = {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
+                    val isSubOff = externalSubEnabled || textGroups.all { group -> (0 until group.length).all { !group.isTrackSelected(it) } }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSubOff) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
                         modifier = Modifier
                             .fillMaxWidth()
                             .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(12.dp))
                             .clickable {
                                 externalSubEnabled = false
                                 exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
@@ -1879,20 +1981,56 @@ fun VideoPlayerScreen(
                                     .build()
                                 showSubtitleDialog = false
                             }
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Off")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp, horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Off",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSubOff) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isSubOff) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier.widthIn(min = 64.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                if (isSubOff) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                    ) {
+                                        Text(
+                                            text = "Active",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
+
                     textGroups.forEachIndexed { gIdx, group ->
                         for (tIdx in 0 until group.length) {
                             val fmt = group.getTrackFormat(tIdx)
                             val label = fmt.label ?: fmt.language?.uppercase() ?: "Embedded Subtitle ${gIdx + 1}"
-                            Row(
+                            val isSelected = group.isTrackSelected(tIdx) && !externalSubEnabled
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(12.dp))
                                     .clickable {
                                         externalSubEnabled = false
                                         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
@@ -1902,13 +2040,43 @@ fun VideoPlayerScreen(
                                             .build()
                                         showSubtitleDialog = false
                                     }
-                                    .padding(vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(label)
-                                if (group.isTrackSelected(tIdx) && !externalSubEnabled) {
-                                    Text("Active", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 10.dp, horizontal = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f).padding(end = 12.dp)
+                                    )
+                                    Box(
+                                        modifier = Modifier.widthIn(min = 64.dp),
+                                        contentAlignment = Alignment.CenterEnd
+                                    ) {
+                                        if (isSelected) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                            ) {
+                                                Text(
+                                                    text = "Active",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
