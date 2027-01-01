@@ -120,6 +120,7 @@ import com.example.model.VaultAccessMethod
 import com.example.model.ViewLayout
 import com.example.ui.components.GlassCard
 import com.example.ui.components.LiquidGlassSquashToggle
+import com.example.ui.components.LiquidGlassThemeSwitch
 import com.example.ui.components.LocalSlydeMotion
 import com.example.ui.components.ObsidianSegmentedControl
 import com.example.ui.theme.AccentOrange
@@ -391,16 +392,32 @@ fun SettingsScreen(
                 animationsEnabled = settings.animationsEnabled,
                 onToggle = { expandAppearance = !expandAppearance }
             ) {
-                Text("Theme", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(8.dp))
-                val primaryModes = listOf(ThemeMode.DARK, ThemeMode.LIGHT)
-                val selectedThemeIndex = if (settings.themeMode == ThemeMode.LIGHT) 1 else 0
-                ObsidianSegmentedControl(
-                    options = primaryModes.map { it.label },
-                    selectedIndex = selectedThemeIndex,
-                    onSelect = { index -> onThemeChange(primaryModes[index]) },
-                    modifier = Modifier.testTag("theme_segmented_control")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text("Theme", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = themeSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    LiquidGlassThemeSwitch(
+                        isDarkMode = settings.themeMode != ThemeMode.LIGHT,
+                        onToggleTheme = { targetDark ->
+                            onThemeChange(if (targetDark) ThemeMode.DARK else ThemeMode.LIGHT)
+                        },
+                        liquidGlassEnabled = settings.liquidGlassEnabled,
+                        modifier = Modifier.testTag("theme_eclipse_switch")
+                    )
+                }
 
                 Spacer(Modifier.height(10.dp))
                 SettingsToggleRow(

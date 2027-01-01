@@ -162,7 +162,8 @@ class IncomingFileActivity : FragmentActivity() {
                 themeMode = settings.themeMode,
                 accentPreset = settings.accentPreset,
                 glassIntensity = settings.glassIntensity,
-                cardDensity = settings.cardDensity
+                cardDensity = settings.cardDensity,
+                liquidGlassEnabled = settings.liquidGlassEnabled
             ) {
                 IncomingFileScreen(
                     state = state,

@@ -1852,7 +1852,6 @@ fun FloatingCapsuleNavigationBar(
     val dragCommitThresholdPx = with(density) { gestureConfig.dragCommitThresholdDp.dp.toPx() }
     val verticalConflictThresholdPx = with(density) { gestureConfig.verticalConflictThresholdDp.dp.toPx() }
     val tapSlopPx = with(density) { gestureConfig.tapSlopDp.dp.toPx() }
-    val labelLiftPx = with(density) { 1.5.dp.toPx() }
     val iconLiftPx = with(density) { 1.5.dp.toPx() }
     val maxNeighborDispPx = with(density) { 2.4.dp.toPx() }
 
@@ -2883,47 +2882,6 @@ fun FloatingCapsuleNavigationBar(
                                                 }
                                             }
                                     )
-                                    Spacer(modifier = Modifier.height(1.dp))
-                                    val labelDensity = remember(density.density, density.fontScale) {
-                                        Density(
-                                            density = density.density,
-                                            fontScale = density.fontScale.coerceAtMost(1.15f)
-                                        )
-                                    }
-                                    CompositionLocalProvider(LocalDensity provides labelDensity) {
-                                        Text(
-                                            text = tab.label,
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 10.5.sp,
-                                                lineHeight = 12.sp,
-                                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
-                                            ),
-                                            color = itemTint,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.graphicsLayer {
-                                                val mp = morphProgressProvider()
-                                                if (effectiveLiquidMotion && mp <= 0.001f) {
-                                                    val lensCenter = CapsuleGestureMath.clampIndicatorX(
-                                                        currentIndicatorX(),
-                                                        minIndicatorX,
-                                                        maxIndicatorX
-                                                    ) + indicatorWidthPx * 0.5f
-                                                    val distSlots = (tabCenterX - lensCenter) / avgSlotWidthPx
-                                                    val absDist = abs(distSlots)
-                                                    val magField = exp(-(distSlots * distSlots) * 2.1f)
-                                                    val pushSign = if (distSlots >= 0f) 1f else -1f
-                                                    val dispField = pushSign * absDist *
-                                                        exp(-(distSlots * distSlots) * 1.45f)
-                                                    translationX = dispField * (maxNeighborDispPx * 0.6f)
-                                                    translationY = labelLiftPx * (1f - magField)
-                                                } else {
-                                                    translationX = 0f
-                                                    translationY = 0f
-                                                }
-                                            }
-                                        )
-                                    }
                                 }
                             }
                         }

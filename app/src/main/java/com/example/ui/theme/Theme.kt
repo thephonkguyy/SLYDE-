@@ -37,7 +37,8 @@ data class GlassTokens(
     val isAmoled: Boolean,
     val glassIntensity: GlassIntensity,
     val cardRadius: Dp,
-    val cardPadding: Dp
+    val cardPadding: Dp,
+    val liquidGlassEnabled: Boolean = false
 )
 
 val LocalGlassTokens = staticCompositionLocalOf {
@@ -59,7 +60,8 @@ val LocalGlassTokens = staticCompositionLocalOf {
         isAmoled = false,
         glassIntensity = GlassIntensity.BALANCED,
         cardRadius = 22.dp,
-        cardPadding = 16.dp
+        cardPadding = 16.dp,
+        liquidGlassEnabled = false
     )
 }
 
@@ -76,6 +78,7 @@ fun SlydeFixTheme(
     accentPreset: AccentPreset = AccentPreset.BLUE,
     glassIntensity: GlassIntensity = GlassIntensity.BALANCED,
     cardDensity: CardDensity = CardDensity.ROUNDED,
+    liquidGlassEnabled: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val primaryDark = when (accentPreset) {
@@ -246,7 +249,8 @@ fun SlydeFixTheme(
             isAmoled = false,
             glassIntensity = glassIntensity,
             cardRadius = radius,
-            cardPadding = pad
+            cardPadding = pad,
+            liquidGlassEnabled = liquidGlassEnabled
         )
         ThemeMode.AMOLED -> GlassTokens(
             glassSurface = AmoledSurfacePrimary,
@@ -266,7 +270,8 @@ fun SlydeFixTheme(
             isAmoled = true,
             glassIntensity = glassIntensity,
             cardRadius = radius,
-            cardPadding = pad
+            cardPadding = pad,
+            liquidGlassEnabled = liquidGlassEnabled
         )
         ThemeMode.LIGHT -> GlassTokens(
             glassSurface = Color.White.copy(alpha = when (glassIntensity) {
@@ -290,7 +295,8 @@ fun SlydeFixTheme(
             isAmoled = false,
             glassIntensity = glassIntensity,
             cardRadius = radius,
-            cardPadding = pad
+            cardPadding = pad,
+            liquidGlassEnabled = liquidGlassEnabled
         )
     }
 
@@ -313,11 +319,13 @@ fun UniversalFilesTheme(
     accentPreset: AccentPreset = AccentPreset.BLUE,
     glassIntensity: GlassIntensity = GlassIntensity.BALANCED,
     cardDensity: CardDensity = CardDensity.ROUNDED,
+    liquidGlassEnabled: Boolean = false,
     content: @Composable () -> Unit
 ) = SlydeFixTheme(
     themeMode = themeMode,
     accentPreset = accentPreset,
     glassIntensity = glassIntensity,
     cardDensity = cardDensity,
+    liquidGlassEnabled = liquidGlassEnabled,
     content = content
 )

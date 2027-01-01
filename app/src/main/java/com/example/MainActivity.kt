@@ -285,7 +285,8 @@ class MainActivity : FragmentActivity() {
                 themeMode = settings.themeMode,
                 accentPreset = settings.accentPreset,
                 glassIntensity = settings.glassIntensity,
-                cardDensity = settings.cardDensity
+                cardDensity = settings.cardDensity,
+                liquidGlassEnabled = settings.liquidGlassEnabled
             ) {
                 CompositionLocalProvider(
                     LocalAnimationsEnabled provides motionConfig.effectiveAnimationsEnabled,
