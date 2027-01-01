@@ -389,4 +389,42 @@ class FileSystemRepository(private val context: Context) {
             false
         }
     }
+
+    fun shareItemsAsDocument(items: List<FileItem>): Boolean {
+        if (items.isEmpty()) return false
+        if (items.any { it.path?.contains("/sylde_vault") == true }) return false
+        return try {
+            val uris = ArrayList(items.map { getShareableUriForItem(it) })
+            val intent = if (uris.size == 1) {
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "application/octet-stream"
+                    putExtra(Intent.EXTRA_STREAM, uris.first())
+                }
+            } else {
+                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = "application/octet-stream"
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                }
+            }
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(Intent.createChooser(intent, "Share ${items.size} file(s) as Document").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun copyFiles(items: List<FileItem>): Boolean {
+        if (items.isEmpty()) return false
+        return try {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            val clip = android.content.ClipData.newUri(context.contentResolver, "SYLDE File", getShareableUriForItem(items.first()))
+            clipboard?.setPrimaryClip(clip)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 }

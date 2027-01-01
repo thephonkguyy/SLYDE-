@@ -535,6 +535,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingCopyMove = MutableStateFlow<Pair<PendingFileAction, List<FileItem>>?>(null)
     val pendingCopyMove: StateFlow<Pair<PendingFileAction, List<FileItem>>?> = _pendingCopyMove.asStateFlow()
 
+    private val _pendingShareItems = MutableStateFlow<List<FileItem>?>(null)
+    val pendingShareItems: StateFlow<List<FileItem>?> = _pendingShareItems.asStateFlow()
+
     private val _showCreateFolderDialog = MutableStateFlow(false)
     val showCreateFolderDialog: StateFlow<Boolean> = _showCreateFolderDialog.asStateFlow()
 
@@ -1799,9 +1802,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _events.tryEmit(UiEvent.Snackbar("Encrypted Vault files cannot be shared externally. Restore a copy first."))
             return
         }
+        if (items.isNotEmpty()) {
+            _pendingShareItems.value = items
+        }
+    }
+
+    fun executeShareAsMedia(items: List<FileItem>) {
+        _pendingShareItems.value = null
         if (!repository.fileSystem.shareItems(items)) {
             _events.tryEmit(UiEvent.Snackbar("Unable to share selected file(s)"))
         }
+    }
+
+    fun executeShareAsDocument(items: List<FileItem>) {
+        _pendingShareItems.value = null
+        if (!repository.fileSystem.shareItemsAsDocument(items)) {
+            _events.tryEmit(UiEvent.Snackbar("Unable to share selected file(s) as document"))
+        }
+    }
+
+    fun executeCopyFiles(items: List<FileItem>) {
+        _pendingShareItems.value = null
+        if (repository.fileSystem.copyFiles(items)) {
+            _events.tryEmit(UiEvent.Snackbar(if (items.size == 1) "File copied to clipboard" else "${items.size} files copied"))
+        } else {
+            _events.tryEmit(UiEvent.Snackbar("Unable to copy file(s)"))
+        }
+    }
+
+    fun dismissShareDialog() {
+        _pendingShareItems.value = null
     }
 
     fun closeViewer() {
