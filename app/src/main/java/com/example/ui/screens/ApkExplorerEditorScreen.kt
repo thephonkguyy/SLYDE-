@@ -24,8 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -98,11 +98,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import com.example.data.installer.ApkDestinationStatus
 import com.example.data.installer.ApkEditPlan
 import com.example.data.installer.ApkEditorEngine
 import com.example.data.installer.ApkEntryMeta
+import com.example.data.installer.ApkFileSaver
 import com.example.data.installer.ApkInspectSnapshot
 import com.example.data.installer.ApkRebuildResult
+import com.example.data.installer.ApkSaveDestination
+import com.example.data.installer.ApkSaveDestinationStore
+import com.example.data.installer.ApkSavePayload
+import com.example.data.installer.ApkSaveProgress
+import com.example.data.installer.ApkSaveRequest
 import com.example.data.installer.PackageInstallState
 import com.example.data.storage.ArchiveEngine
 import com.example.model.FileFormatUtils
@@ -110,7 +117,11 @@ import com.example.model.FileItem
 import com.example.ui.components.AmbientBackdrop
 import com.example.ui.components.ApkArchiveBrowseUtils
 import com.example.ui.components.ApkEntryPreviewDialog
+import com.example.ui.components.ApkFolderListing
 import com.example.ui.components.ApkManagementHeader
+import com.example.ui.components.ApkSaveConflictDialog
+import com.example.ui.components.ApkSaveDestinationSheet
+import com.example.ui.components.ApkSaveProgressDialog
 import com.example.ui.components.ApkVirtualFolder
 import com.example.ui.components.CodeTextEditorDialog
 import com.example.ui.components.GlassCard
@@ -176,18 +187,56 @@ fun ApkExplorerEditorScreen(
     }
 
     var searchQuery by remember(item.uri) { mutableStateOf("") }
+    var subfolderSearchExpanded by remember(item.uri) { mutableStateOf(false) }
     var browseByFolders by remember(item.uri) { mutableStateOf(true) }
     var currentDir by remember(item.uri) { mutableStateOf("") }
     var selectedEntries by remember(item.uri) { mutableStateOf<Set<String>>(emptySet()) }
     var selectionMode by remember(item.uri) { mutableStateOf(false) }
     var prepJob by remember(item.uri) { mutableStateOf<Job?>(null) }
     var rebuildJob by remember(item.uri) { mutableStateOf<Job?>(null) }
+    var saveJob by remember(item.uri) { mutableStateOf<Job?>(null) }
+
+    // Scroll state hoisted outside bodyContent and tracked per directory so opening folders
+    // always starts cleanly below the folder header while Back/preview return preserves position.
+    val rootListState = remember(item.uri) { LazyListState() }
+    val folderListState = remember(item.uri) { LazyListState() }
+    val savedDirScrollPositions = remember(item.uri) { mutableMapOf<String, Pair<Int, Int>>() }
+    var pendingRestoreDir by remember(item.uri) { mutableStateOf<String?>(null) }
+    var loadedDirForListing by remember(item.uri) { mutableStateOf<String?>(null) }
+    var lastScrolledDir by remember(item.uri) { mutableStateOf<String?>(null) }
+
+    val navigateToDirectory: (String, Boolean) -> Unit = { targetDir, isBack ->
+        val normalizedTarget = ApkArchiveBrowseUtils.normalizeDirPrefix(targetDir)
+        if (normalizedTarget != currentDir) {
+            val activeState = if (currentDir.isEmpty()) rootListState else folderListState
+            savedDirScrollPositions[currentDir] = activeState.firstVisibleItemIndex to activeState.firstVisibleItemScrollOffset
+            pendingRestoreDir = if (isBack) normalizedTarget else null
+            currentDir = normalizedTarget
+        }
+    }
+
+    LaunchedEffect(currentDir, browseByFolders, loadedDirForListing) {
+        if (!browseByFolders) return@LaunchedEffect
+        if (loadedDirForListing != currentDir) return@LaunchedEffect
+        if (lastScrolledDir == currentDir) return@LaunchedEffect
+        lastScrolledDir = currentDir
+        val targetState = if (currentDir.isEmpty()) rootListState else folderListState
+        val restore = if (pendingRestoreDir == currentDir) savedDirScrollPositions[currentDir] else null
+        pendingRestoreDir = null
+        if (restore != null) {
+            targetState.scrollToItem(restore.first.coerceAtLeast(0), restore.second.coerceAtLeast(0))
+        } else {
+            targetState.scrollToItem(0, 0)
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             selectedEntries = emptySet()
             selectionMode = false
             prepJob?.cancel()
             rebuildJob?.cancel()
+            saveJob?.cancel()
         }
     }
 
@@ -197,6 +246,34 @@ fun ApkExplorerEditorScreen(
     var lastRebuildResult by remember(item.uri) { mutableStateOf<ApkRebuildResult?>(null) }
     var signWithV1Key by remember(item.uri) { mutableStateOf(true) }
     var isExtracting by remember(item.uri) { mutableStateOf(false) }
+
+    // Destination folder & real save state
+    val quickDestinations = remember(context) { ApkFileSaver.getQuickDestinations(context) }
+    var rememberDestination by remember { mutableStateOf(ApkSaveDestinationStore.isRememberEnabled(context)) }
+    var selectedDestination by remember {
+        mutableStateOf(
+            ApkSaveDestinationStore.loadRememberedDestination(context) ?: quickDestinations.first()
+        )
+    }
+    var selectedDestinationStatus by remember {
+        mutableStateOf(ApkDestinationStatus(selectedDestination, isAvailable = true))
+    }
+    LaunchedEffect(selectedDestination) {
+        selectedDestinationStatus = withContext(Dispatchers.IO) {
+            ApkFileSaver.checkDestinationStatus(context, selectedDestination)
+        }
+    }
+
+    var showSaveSheet by remember { mutableStateOf(false) }
+    var pendingSaveTitle by remember { mutableStateOf("") }
+    var pendingSaveSubtitle by remember { mutableStateOf("") }
+    var pendingSaveRequests by remember { mutableStateOf<List<ApkSaveRequest>>(emptyList()) }
+    var pendingSaveModifiedEntry by remember { mutableStateOf<ApkEntryMeta?>(null) }
+    var saveModifiedVersion by remember { mutableStateOf(true) }
+    var pendingSaveAsRequest by remember { mutableStateOf<ApkSaveRequest?>(null) }
+    var conflictRequests by remember { mutableStateOf<List<ApkSaveRequest>?>(null) }
+    var conflictingNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var activeSaveProgress by remember { mutableStateOf<ApkSaveProgress?>(null) }
 
     // Non-destructive staged edits
     var deletedEntries by remember(item.uri) { mutableStateOf<Set<String>>(emptySet()) }
@@ -213,6 +290,7 @@ fun ApkExplorerEditorScreen(
     var editingEntryName by remember { mutableStateOf<String?>(null) }
     var editingEntryText by remember { mutableStateOf("") }
     var editingEntryEncoding by remember { mutableStateOf("UTF-8") }
+    var pendingRestoreEditor by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var pendingReplaceEntryName by remember { mutableStateOf<String?>(null) }
     var renamingEntryName by remember { mutableStateOf<String?>(null) }
     var renameTargetInput by remember { mutableStateOf("") }
@@ -225,7 +303,8 @@ fun ApkExplorerEditorScreen(
             browseByFolders && searchQuery.isBlank() && currentDir.isNotEmpty() -> {
                 val trimmed = currentDir.trimEnd('/')
                 val parent = trimmed.substringBeforeLast('/', "")
-                currentDir = if (parent.isEmpty()) "" else "$parent/"
+                val nextDir = if (parent.isEmpty()) "" else "$parent/"
+                navigateToDirectory(nextDir, true)
             }
             selectionMode -> {
                 selectionMode = false
@@ -304,18 +383,246 @@ fun ApkExplorerEditorScreen(
     ) { destUri: Uri? ->
         val built = lastRebuildResult?.outputFile ?: return@rememberLauncherForActivityResult
         if (destUri == null || !built.exists()) return@rememberLauncherForActivityResult
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(destUri)?.use { out ->
-                        built.inputStream().use { inp -> inp.copyTo(out, bufferSize = 64 * 1024) }
-                    } ?: error("Destination refused output stream.")
-                }
+        saveJob?.cancel()
+        activeSaveProgress = ApkSaveProgress(1, 1, built.name, 0L, built.length(), 0f)
+        saveJob = scope.launch {
+            val req = ApkSaveRequest(
+                fileName = built.name,
+                payload = ApkSavePayload.LocalFile(built),
+                expectedSizeBytes = built.length()
+            )
+            ApkFileSaver.saveRequestToUri(context, destUri, req) { written, total ->
+                val frac = if (total > 0L) (written.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0.5f
+                activeSaveProgress = ApkSaveProgress(1, 1, built.name, written, total, frac)
             }.onSuccess {
+                activeSaveProgress = null
                 snackbarHostState.showSnackbar("Saved copy of ${built.name}")
             }.onFailure { err ->
-                snackbarHostState.showSnackbar(err.message ?: "Failed saving rebuilt APK copy")
+                activeSaveProgress = null
+                if (err !is kotlinx.coroutines.CancellationException) {
+                    snackbarHostState.showSnackbar(err.message ?: "Failed saving rebuilt APK copy")
+                } else {
+                    snackbarHostState.showSnackbar("Save cancelled.")
+                }
             }
+        }
+    }
+
+    val saveSingleAsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { destUri: Uri? ->
+        val req = pendingSaveAsRequest
+        pendingSaveAsRequest = null
+        if (destUri == null || req == null) return@rememberLauncherForActivityResult
+        saveJob?.cancel()
+        activeSaveProgress = ApkSaveProgress(1, 1, req.fileName, 0L, req.expectedSizeBytes, 0f)
+        saveJob = scope.launch {
+            ApkFileSaver.saveRequestToUri(context, destUri, req) { written, total ->
+                val frac = if (total > 0L) (written.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0.5f
+                activeSaveProgress = ApkSaveProgress(1, 1, req.fileName, written, total, frac)
+            }.onSuccess {
+                activeSaveProgress = null
+                snackbarHostState.showSnackbar("Saved ${req.fileName}")
+            }.onFailure { err ->
+                activeSaveProgress = null
+                if (err is kotlinx.coroutines.CancellationException) {
+                    snackbarHostState.showSnackbar("Save cancelled.")
+                } else {
+                    snackbarHostState.showSnackbar(err.message ?: "Failed saving ${req.fileName}")
+                }
+            }
+        }
+    }
+
+    val pickSaveFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri == null) return@rememberLauncherForActivityResult
+        ApkFileSaver.takePersistableSafPermissions(context, treeUri)
+        val picked = ApkFileSaver.fromSafTreeUri(context, treeUri)
+        selectedDestination = picked
+        if (rememberDestination) {
+            ApkSaveDestinationStore.saveDestination(context, picked)
+        }
+    }
+
+    val executeSaveRequests: (List<ApkSaveRequest>) -> Unit = { requests ->
+        saveJob?.cancel()
+        val dest = selectedDestination
+        activeSaveProgress = ApkSaveProgress(
+            currentIndex = 1,
+            totalCount = requests.size,
+            currentFileName = requests.firstOrNull()?.fileName.orEmpty(),
+            bytesWritten = 0L,
+            totalBytes = requests.sumOf { it.expectedSizeBytes.coerceAtLeast(0L) },
+            fraction = 0f
+        )
+        saveJob = scope.launch {
+            val res = ApkFileSaver.saveRequestsToDestination(
+                context = context,
+                destination = dest,
+                requests = requests,
+                onProgress = { progress -> activeSaveProgress = progress }
+            )
+            activeSaveProgress = null
+            res.onSuccess { summary ->
+                if (summary.savedCount > 0 && selectedEntries.isNotEmpty() && requests.size > 1) {
+                    selectionMode = false
+                    selectedEntries = emptySet()
+                }
+                val msg = when {
+                    summary.savedCount > 0 && !summary.hasFailures ->
+                        if (summary.savedCount == 1) "Saved ${summary.savedNames.first()} to ${dest.displayName}"
+                        else "Saved ${summary.savedCount} file(s) to ${dest.displayName}"
+                    summary.savedCount > 0 && summary.hasFailures ->
+                        "Saved ${summary.savedCount}, failed ${summary.failedItems.size}: ${summary.failedItems.first().second}"
+                    else ->
+                        summary.failedItems.firstOrNull()?.second ?: "Save failed."
+                }
+                snackbarHostState.showSnackbar(msg)
+            }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) {
+                    snackbarHostState.showSnackbar("Save cancelled.")
+                } else {
+                    snackbarHostState.showSnackbar(err.message ?: "Save failed.")
+                }
+            }
+        }
+    }
+
+    val startSaveWithConflictCheck: (List<ApkSaveRequest>) -> Unit = { requests ->
+        if (activeSaveProgress != null) {
+            scope.launch { snackbarHostState.showSnackbar("A save is already in progress.") }
+        } else {
+            scope.launch {
+                val status = withContext(Dispatchers.IO) {
+                    ApkFileSaver.checkDestinationStatus(context, selectedDestination)
+                }
+                selectedDestinationStatus = status
+                if (!status.isAvailable) {
+                    snackbarHostState.showSnackbar(status.reason ?: "Destination folder unavailable.")
+                    return@launch
+                }
+                val conflicts = ApkFileSaver.checkExistingConflicts(
+                    context = context,
+                    destination = selectedDestination,
+                    fileNames = requests.map { it.fileName }
+                )
+                if (conflicts.isNotEmpty()) {
+                    conflictingNames = conflicts
+                    conflictRequests = requests
+                } else {
+                    executeSaveRequests(requests)
+                }
+            }
+        }
+    }
+
+    val openDownloadForEntry: (ApkEntryMeta) -> Unit = { entry ->
+        val src = snapshot?.stagedSourceFile
+        if (src != null && !entry.isDirectory) {
+            val textOv = editedTextEntries[entry.name]
+            val binOv = replacedBinaryEntries[entry.name]
+            val hasMod = textOv != null || binOv != null
+            saveModifiedVersion = true
+            pendingSaveModifiedEntry = if (hasMod) entry else null
+            val rawName = ApkFileSaver.sanitizeFileName(entry.name)
+            val suggestedName = if (hasMod) ApkFileSaver.buildModifiedFileName(rawName) else rawName
+            val size = when {
+                binOv != null -> binOv.size.toLong()
+                textOv != null -> textOv.toByteArray(Charsets.UTF_8).size.toLong()
+                else -> entry.sizeBytes
+            }
+            pendingSaveTitle = if (hasMod) "Save Modified File" else "Download File"
+            pendingSaveSubtitle = "$suggestedName • ${FileFormatUtils.formatBytes(size)}"
+            pendingSaveRequests = listOf(
+                ApkSaveRequest(
+                    fileName = suggestedName,
+                    payload = ApkSavePayload.ArchiveEntry(
+                        sourceFile = src,
+                        entryName = entry.name,
+                        textOverride = textOv,
+                        binaryOverride = binOv
+                    ),
+                    expectedSizeBytes = size
+                )
+            )
+            showSaveSheet = true
+        }
+    }
+
+    val launchSaveAsForEntry: (ApkEntryMeta) -> Unit = { entry ->
+        val src = snapshot?.stagedSourceFile
+        if (src != null && !entry.isDirectory) {
+            val textOv = editedTextEntries[entry.name]
+            val binOv = replacedBinaryEntries[entry.name]
+            val hasMod = textOv != null || binOv != null
+            val rawName = ApkFileSaver.sanitizeFileName(entry.name)
+            val suggestedName = if (hasMod) ApkFileSaver.buildModifiedFileName(rawName) else rawName
+            val size = when {
+                binOv != null -> binOv.size.toLong()
+                textOv != null -> textOv.toByteArray(Charsets.UTF_8).size.toLong()
+                else -> entry.sizeBytes
+            }
+            pendingSaveAsRequest = ApkSaveRequest(
+                fileName = suggestedName,
+                payload = ApkSavePayload.ArchiveEntry(
+                    sourceFile = src,
+                    entryName = entry.name,
+                    textOverride = textOv,
+                    binaryOverride = binOv
+                ),
+                expectedSizeBytes = size
+            )
+            saveSingleAsLauncher.launch(suggestedName)
+        }
+    }
+
+    val openDownloadForSelected: (Set<String>) -> Unit = { names ->
+        val src = snapshot?.stagedSourceFile
+        val entriesByName = snapshot?.entries?.associateBy { it.name }.orEmpty()
+        val reqs = if (src == null) emptyList() else names.mapNotNull { entryName ->
+            val meta = entriesByName[entryName] ?: return@mapNotNull null
+            if (meta.isDirectory) return@mapNotNull null
+            val textOv = editedTextEntries[entryName]
+            val binOv = replacedBinaryEntries[entryName]
+            val hasMod = textOv != null || binOv != null
+            val rawName = ApkFileSaver.sanitizeFileName(entryName)
+            val targetName = if (hasMod) ApkFileSaver.buildModifiedFileName(rawName) else rawName
+            val size = when {
+                binOv != null -> binOv.size.toLong()
+                textOv != null -> textOv.toByteArray(Charsets.UTF_8).size.toLong()
+                else -> meta.sizeBytes
+            }
+            ApkSaveRequest(
+                fileName = targetName,
+                payload = ApkSavePayload.ArchiveEntry(src, entryName, textOv, binOv),
+                expectedSizeBytes = size
+            )
+        }
+        if (reqs.isNotEmpty()) {
+            val totalBytes = reqs.sumOf { it.expectedSizeBytes.coerceAtLeast(0L) }
+            pendingSaveModifiedEntry = null
+            pendingSaveTitle = if (reqs.size == 1) "Download File" else "Download ${reqs.size} Files"
+            pendingSaveSubtitle = "${reqs.size} file(s) • ${FileFormatUtils.formatBytes(totalBytes)}"
+            pendingSaveRequests = reqs
+            showSaveSheet = true
+        }
+    }
+
+    val openDownloadForFile: (File) -> Unit = { file ->
+        if (file.exists()) {
+            pendingSaveModifiedEntry = null
+            pendingSaveTitle = "Save Rebuilt Package"
+            pendingSaveSubtitle = "${file.name} • ${FileFormatUtils.formatBytes(file.length())}"
+            pendingSaveRequests = listOf(
+                ApkSaveRequest(
+                    fileName = file.name,
+                    payload = ApkSavePayload.LocalFile(file),
+                    expectedSizeBytes = file.length()
+                )
+            )
+            showSaveSheet = true
         }
     }
 
@@ -439,17 +746,39 @@ fun ApkExplorerEditorScreen(
     }
 
     val allEntries = snapshot?.entries.orEmpty()
-    val filteredEntries = remember(allEntries, searchQuery) {
-        if (searchQuery.isBlank()) allEntries
-        else allEntries.filter { it.name.contains(searchQuery, ignoreCase = true) }
-    }
     val showFolderHierarchy = browseByFolders && searchQuery.isBlank()
-    val folderListing = remember(allEntries, currentDir, showFolderHierarchy) {
-        if (showFolderHierarchy) ApkArchiveBrowseUtils.listChildren(allEntries, currentDir)
-        else null
+    val isInSubfolder = showFolderHierarchy && currentDir.isNotEmpty()
+
+    var asyncFolderListing by remember(item.uri) { mutableStateOf<ApkFolderListing?>(null) }
+    var asyncFilteredEntries by remember(item.uri) { mutableStateOf<List<ApkEntryMeta>>(emptyList()) }
+    var isLoadingDirectory by remember(item.uri) { mutableStateOf(false) }
+
+    LaunchedEffect(allEntries, currentDir, showFolderHierarchy, searchQuery) {
+        if (allEntries.isEmpty()) {
+            asyncFolderListing = ApkFolderListing(emptyList(), emptyList())
+            asyncFilteredEntries = emptyList()
+            isLoadingDirectory = false
+            return@LaunchedEffect
+        }
+        isLoadingDirectory = true
+        if (showFolderHierarchy) {
+            val listing = withContext(Dispatchers.Default) {
+                ApkArchiveBrowseUtils.listChildren(allEntries, currentDir)
+            }
+            asyncFolderListing = listing
+            loadedDirForListing = currentDir
+        } else {
+            val filtered = withContext(Dispatchers.Default) {
+                if (searchQuery.isBlank()) allEntries
+                else allEntries.filter { it.name.contains(searchQuery, ignoreCase = true) }
+            }
+            asyncFilteredEntries = filtered
+        }
+        isLoadingDirectory = false
     }
-    val visibleFiles = if (showFolderHierarchy) folderListing?.files.orEmpty() else filteredEntries
-    val visibleFolders = if (showFolderHierarchy) folderListing?.folders.orEmpty() else emptyList()
+
+    val visibleFiles = if (showFolderHierarchy) asyncFolderListing?.files.orEmpty() else asyncFilteredEntries
+    val visibleFolders = if (showFolderHierarchy) asyncFolderListing?.folders.orEmpty() else emptyList()
     val selectedExtractable = remember(selectedEntries, allEntries) {
         ApkArchiveBrowseUtils.filterSelectedExtractable(selectedEntries, allEntries)
     }
@@ -506,12 +835,235 @@ fun ApkExplorerEditorScreen(
                     }
                 }
 
-                val listState = rememberLazyListState()
+                if (isInSubfolder && snapshot != null && error == null) {
+                    // Pinned compact Folder Header & Breadcrumb bar so opening a folder
+                    // NEVER pushes the file list to the bottom of the screen.
+                    val crumbs = remember(currentDir) { ApkArchiveBrowseUtils.breadcrumbs(currentDir) }
+                    val currentFolderLabel = currentDir.trimEnd('/').substringAfterLast('/').ifBlank { "Root" }
+                    Surface(
+                        color = glass.glassSurfaceElevated,
+                        border = BorderStroke(0.75.dp, glass.glassBorderStrong),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("apk_subfolder_pinned_header")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        val trimmed = currentDir.trimEnd('/')
+                                        val parent = trimmed.substringBeforeLast('/', "")
+                                        navigateToDirectory(if (parent.isEmpty()) "" else "$parent/", true)
+                                    },
+                                    modifier = Modifier.testTag("apk_folder_up_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Up one folder")
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = currentFolderLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (isLoadingDirectory) "Loading folder…"
+                                        else "${visibleFolders.size + visibleFiles.size} item(s) • Save to: ${selectedDestination.displayName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { subfolderSearchExpanded = !subfolderSearchExpanded },
+                                    modifier = Modifier.testTag("apk_subfolder_search_toggle")
+                                ) {
+                                    Icon(Icons.Outlined.Search, contentDescription = "Search APK")
+                                }
+                                IconButton(
+                                    onClick = {
+                                        selectionMode = !selectionMode
+                                        if (!selectionMode) selectedEntries = emptySet()
+                                    },
+                                    modifier = Modifier.testTag("apk_subfolder_select_button")
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.SelectAll,
+                                        contentDescription = if (selectionMode) "Done selecting" else "Select files",
+                                        tint = if (selectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .testTag("apk_subfolder_breadcrumbs"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                crumbs.forEachIndexed { idx, (label, path) ->
+                                    val isCurrent = idx == crumbs.lastIndex
+                                    TextButton(
+                                        onClick = { navigateToDirectory(path, idx < crumbs.lastIndex) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.testTag("apk_breadcrumb_$label")
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (!isCurrent) {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (subfolderSearchExpanded) {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    placeholder = { Text("Search APK files & manifest…") },
+                                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            if (selectionMode && !isEditMode) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "${selectedExtractable.size} selected",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = {
+                                        val pageFiles = visibleFiles.filter { !it.isDirectory }.map { it.name }.toSet()
+                                        selectedEntries = selectedEntries + pageFiles
+                                    }) { Text("Select All") }
+                                    TextButton(
+                                        onClick = { openDownloadForSelected(selectedExtractable) },
+                                        enabled = selectedExtractable.isNotEmpty()
+                                    ) {
+                                        Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Download")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    LazyColumn(
+                        state = folderListState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("apk_subfolder_file_list"),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isLoadingDirectory) {
+                            item(key = "apk_folder_loading") {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                                }
+                            }
+                        } else {
+                            itemsIndexed(
+                                items = visibleFolders,
+                                key = { _, folder -> "folder_${folder.fullPrefix}" }
+                            ) { _, folder ->
+                                ApkFolderRow(
+                                    folder = folder,
+                                    onOpen = { navigateToDirectory(folder.fullPrefix, false) }
+                                )
+                            }
+
+                            itemsIndexed(
+                                items = visibleFiles,
+                                key = { _, e -> "entry_${e.name}" }
+                            ) { _, entry ->
+                                val isDeleted = entry.name in deletedEntries
+                                val renamedTo = renamedEntries[entry.name]
+                                val isEdited = entry.name in editedTextEntries
+                                val isReplaced = entry.name in replacedBinaryEntries
+                                val isSelected = entry.name in selectedEntries
+                                ApkEntryRow(
+                                    entry = entry,
+                                    displayName = entry.name.substringAfterLast('/'),
+                                    isEditMode = isEditMode,
+                                    showCheckbox = selectionMode && !isEditMode && !entry.isDirectory,
+                                    isSelected = isSelected,
+                                    isDeleted = isDeleted,
+                                    renamedTo = renamedTo,
+                                    isEdited = isEdited,
+                                    isReplaced = isReplaced,
+                                    onToggleSelect = {
+                                        selectedEntries = if (isSelected) selectedEntries - entry.name else selectedEntries + entry.name
+                                    },
+                                    onInspect = {
+                                        if (selectionMode && !isEditMode && !entry.isDirectory) {
+                                            selectedEntries = if (isSelected) selectedEntries - entry.name else selectedEntries + entry.name
+                                        } else if (!entry.isDirectory && !isDeleted) {
+                                            previewingEntry = entry
+                                        }
+                                    },
+                                    onEditText = { openTextEditorFor(entry) },
+                                    onOpenMenu = { actionMenuEntry = entry },
+                                    onToggleDelete = {
+                                        deletedEntries = if (isDeleted) deletedEntries - entry.name else deletedEntries + entry.name
+                                    }
+                                )
+                            }
+
+                            if (visibleFolders.isEmpty() && visibleFiles.isEmpty()) {
+                                item(key = "apk_empty_folder") {
+                                    Text(
+                                        text = "Folder is empty.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
                 LazyColumn(
-                    state = listState,
+                    state = rootListState,
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .testTag("apk_root_file_list"),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -677,7 +1229,7 @@ fun ApkExplorerEditorScreen(
                                 if (selectionMode && !isEditMode) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
@@ -686,6 +1238,15 @@ fun ApkExplorerEditorScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.weight(1f)
                                         )
+                                        TextButton(
+                                            onClick = { openDownloadForSelected(selectedExtractable) },
+                                            enabled = selectedExtractable.isNotEmpty(),
+                                            modifier = Modifier.testTag("apk_download_selected_button")
+                                        ) {
+                                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Download")
+                                        }
                                         TextButton(
                                             onClick = {
                                                 val pageFiles = visibleFiles.filter { !it.isDirectory }.map { it.name }.toSet()
@@ -697,6 +1258,44 @@ fun ApkExplorerEditorScreen(
                                             enabled = selectedEntries.isNotEmpty()
                                         ) { Text("Clear") }
                                     }
+                                }
+
+                                // Remembered / active save destination strip
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            pendingSaveModifiedEntry = null
+                                            pendingSaveTitle = "Save Destination"
+                                            pendingSaveSubtitle = "Choose where downloaded files from this APK are saved."
+                                            pendingSaveRequests = emptyList()
+                                            showSaveSheet = true
+                                        }
+                                        .padding(horizontal = 2.dp, vertical = 2.dp)
+                                        .testTag("apk_destination_strip"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Folder,
+                                        contentDescription = null,
+                                        tint = if (selectedDestinationStatus.isAvailable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Save to: ${selectedDestination.displayName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "Change",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
 
                                 OutlinedTextField(
@@ -756,7 +1355,7 @@ fun ApkExplorerEditorScreen(
                                 crumbs.forEachIndexed { idx, (label, path) ->
                                     val isCurrent = idx == crumbs.lastIndex
                                     TextButton(
-                                        onClick = { currentDir = path },
+                                        onClick = { navigateToDirectory(path, idx < crumbs.lastIndex) },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                         modifier = Modifier.testTag("apk_breadcrumb_$label")
                                     ) {
@@ -860,12 +1459,20 @@ fun ApkExplorerEditorScreen(
                                         modifier = Modifier.horizontalScroll(rememberScrollState())
                                     ) {
                                         TextButton(
+                                            onClick = { openDownloadForFile(result.outputFile) },
+                                            modifier = Modifier.testTag("apk_download_rebuilt_button")
+                                        ) {
+                                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Download")
+                                        }
+                                        TextButton(
                                             onClick = { saveRebuiltAsLauncher.launch(result.outputFile.name) },
                                             modifier = Modifier.testTag("apk_save_rebuilt_copy")
                                         ) {
                                             Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text("Save Copy")
+                                            Text("Save As…")
                                         }
                                         if (onShareRebuiltFile != null) {
                                             TextButton(onClick = { onShareRebuiltFile(result.outputFile) }) {
@@ -996,7 +1603,7 @@ fun ApkExplorerEditorScreen(
                         else -> {
                             itemsIndexed(
                                 items = addedFiles.entries.toList(),
-                                key = { idx, e -> "addf_${idx}_${e.key}" }
+                                key = { _, e -> "addf_${e.key}" }
                             ) { _, (path, bytes) ->
                                 GlassCard(cornerRadius = 14.dp, contentPadding = PaddingValues(12.dp)) {
                                     Row(
@@ -1017,7 +1624,7 @@ fun ApkExplorerEditorScreen(
 
                             itemsIndexed(
                                 items = addedDirectories.toList(),
-                                key = { idx, d -> "addd_${idx}_$d" }
+                                key = { _, d -> "addd_$d" }
                             ) { _, dirPath ->
                                 GlassCard(cornerRadius = 14.dp, contentPadding = PaddingValues(12.dp)) {
                                     Row(
@@ -1042,13 +1649,13 @@ fun ApkExplorerEditorScreen(
                             ) { _, folder ->
                                 ApkFolderRow(
                                     folder = folder,
-                                    onOpen = { currentDir = folder.fullPrefix }
+                                    onOpen = { navigateToDirectory(folder.fullPrefix, false) }
                                 )
                             }
 
                             itemsIndexed(
                                 items = visibleFiles,
-                                key = { idx, e -> "apk_${idx}_${e.name}_${e.sizeBytes}" }
+                                key = { _, e -> "entry_${e.name}" }
                             ) { _, entry ->
                                 val isDeleted = entry.name in deletedEntries
                                 val renamedTo = renamedEntries[entry.name]
@@ -1095,6 +1702,7 @@ fun ApkExplorerEditorScreen(
                             }
                         }
                     }
+                }
                 }
 
                 if (isEditMode && snapshot != null) {
@@ -1257,7 +1865,12 @@ fun ApkExplorerEditorScreen(
                         openTextEditorFor(entry)
                     }
                 } else null,
-                onPlayMediaExternally = { onPreviewEntry(item, entry.name) }
+                onPlayMediaExternally = { onPreviewEntry(item, entry.name) },
+                onDownloadEntry = {
+                    previewingEntry = null
+                    openDownloadForEntry(entry)
+                },
+                onSaveEntryAs = { launchSaveAsForEntry(entry) }
             )
         }
     }
@@ -1347,6 +1960,24 @@ fun ApkExplorerEditorScreen(
                         }
                     )
                     ListItem(
+                        headlineContent = { Text("Download") },
+                        supportingContent = { Text("Save to ${selectedDestination.displayName} (choose folder)") },
+                        leadingContent = { Icon(Icons.Outlined.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        modifier = Modifier.clickable {
+                            actionMenuEntry = null
+                            openDownloadForEntry(entry)
+                        }.testTag("apk_menu_download")
+                    )
+                    ListItem(
+                        headlineContent = { Text("Save As…") },
+                        supportingContent = { Text("Pick exact filename & location with system picker") },
+                        leadingContent = { Icon(Icons.Outlined.Save, contentDescription = null) },
+                        modifier = Modifier.clickable {
+                            actionMenuEntry = null
+                            launchSaveAsForEntry(entry)
+                        }.testTag("apk_menu_save_as")
+                    )
+                    ListItem(
                         headlineContent = { Text("Extract") },
                         supportingContent = { Text("Save to ExtractedApkEntries") },
                         leadingContent = { Icon(Icons.Outlined.Download, contentDescription = null) },
@@ -1408,6 +2039,24 @@ fun ApkExplorerEditorScreen(
                 replacedBinaryEntries = replacedBinaryEntries - entryName
                 editingEntryName = null
                 scope.launch { snackbarHostState.showSnackbar("Staged edit for $entryName") }
+            },
+            onSaveAs = { updated ->
+                val suggested = ApkFileSaver.buildModifiedFileName(entryName)
+                val bytes = updated.toByteArray(Charsets.UTF_8)
+                pendingRestoreEditor = Triple(entryName, updated, editingEntryEncoding)
+                editingEntryText = updated
+                editingEntryName = null
+                pendingSaveModifiedEntry = null
+                pendingSaveTitle = "Save Modified File"
+                pendingSaveSubtitle = "$suggested • ${FileFormatUtils.formatBytes(bytes.size.toLong())}"
+                pendingSaveRequests = listOf(
+                    ApkSaveRequest(
+                        fileName = suggested,
+                        payload = ApkSavePayload.InMemoryText(updated, Charsets.UTF_8),
+                        expectedSizeBytes = bytes.size.toLong()
+                    )
+                )
+                showSaveSheet = true
             }
         )
     }
@@ -1543,6 +2192,117 @@ fun ApkExplorerEditorScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showAddFolderDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Destination Folder Picker & Download Sheet
+    if (showSaveSheet) {
+        val modEntry = pendingSaveModifiedEntry
+        val hasModChoice = modEntry != null
+        ApkSaveDestinationSheet(
+            title = pendingSaveTitle,
+            subtitle = pendingSaveSubtitle,
+            selectedDestination = selectedDestination,
+            selectedStatus = selectedDestinationStatus,
+            quickDestinations = quickDestinations,
+            rememberDestination = rememberDestination,
+            hasModifiedChoice = hasModChoice,
+            saveModifiedVersion = saveModifiedVersion,
+            onToggleSaveModified = { useMod ->
+                saveModifiedVersion = useMod
+                val src = snapshot?.stagedSourceFile
+                if (modEntry != null && src != null) {
+                    val textOv = if (useMod) editedTextEntries[modEntry.name] else null
+                    val binOv = if (useMod) replacedBinaryEntries[modEntry.name] else null
+                    val rawName = ApkFileSaver.sanitizeFileName(modEntry.name)
+                    val targetName = if (useMod) ApkFileSaver.buildModifiedFileName(rawName) else rawName
+                    val size = when {
+                        binOv != null -> binOv.size.toLong()
+                        textOv != null -> textOv.toByteArray(Charsets.UTF_8).size.toLong()
+                        else -> modEntry.sizeBytes
+                    }
+                    pendingSaveTitle = if (useMod) "Save Modified File" else "Save Original File"
+                    pendingSaveSubtitle = "$targetName • ${FileFormatUtils.formatBytes(size)}"
+                    pendingSaveRequests = listOf(
+                        ApkSaveRequest(
+                            fileName = targetName,
+                            payload = ApkSavePayload.ArchiveEntry(src, modEntry.name, textOv, binOv),
+                            expectedSizeBytes = size
+                        )
+                    )
+                }
+            },
+            showSaveAsOption = pendingSaveRequests.size == 1,
+            onSelectDestination = { dest ->
+                selectedDestination = dest
+                if (rememberDestination) {
+                    ApkSaveDestinationStore.saveDestination(context, dest)
+                }
+            },
+            onPickCustomFolder = { pickSaveFolderLauncher.launch(null) },
+            onRememberChanged = { enabled ->
+                rememberDestination = enabled
+                ApkSaveDestinationStore.setRememberEnabled(context, enabled)
+                if (enabled) {
+                    ApkSaveDestinationStore.saveDestination(context, selectedDestination)
+                }
+            },
+            onConfirmSave = {
+                val reqs = pendingSaveRequests
+                pendingRestoreEditor = null
+                showSaveSheet = false
+                if (reqs.isNotEmpty()) {
+                    startSaveWithConflictCheck(reqs)
+                }
+            },
+            onSaveAsSingle = {
+                val first = pendingSaveRequests.firstOrNull()
+                pendingRestoreEditor = null
+                showSaveSheet = false
+                if (first != null) {
+                    pendingSaveAsRequest = first
+                    saveSingleAsLauncher.launch(first.fileName)
+                }
+            },
+            onDismiss = {
+                showSaveSheet = false
+                pendingRestoreEditor?.let { (name, text, enc) ->
+                    editingEntryName = name
+                    editingEntryText = text
+                    editingEntryEncoding = enc
+                    pendingRestoreEditor = null
+                }
+            }
+        )
+    }
+
+    // Overwrite Confirmation Dialog (never silently overwrites existing files)
+    conflictRequests?.let { reqs ->
+        ApkSaveConflictDialog(
+            conflictingNames = conflictingNames,
+            destinationName = selectedDestination.displayName,
+            onKeepBoth = {
+                conflictRequests = null
+                executeSaveRequests(reqs.map { it.copy(autoRenameOnConflict = true, overwriteExisting = false) })
+            },
+            onReplaceExisting = {
+                conflictRequests = null
+                executeSaveRequests(reqs.map { it.copy(overwriteExisting = true, autoRenameOnConflict = false) })
+            },
+            onDismiss = { conflictRequests = null }
+        )
+    }
+
+    // Real Cancelable Save Progress Dialog
+    activeSaveProgress?.let { prog ->
+        ApkSaveProgressDialog(
+            progress = prog,
+            destinationName = selectedDestination.displayName,
+            onCancel = {
+                saveJob?.cancel()
+                saveJob = null
+                activeSaveProgress = null
             }
         )
     }

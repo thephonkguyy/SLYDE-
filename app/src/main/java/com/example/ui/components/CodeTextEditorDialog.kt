@@ -242,7 +242,8 @@ fun CodeTextEditorDialog(
     encodingLabel: String = "UTF-8",
     saveLabel: String = "Save",
     onDismiss: () -> Unit,
-    onSave: (String) -> Unit
+    onSave: (String) -> Unit,
+    onSaveAs: ((String) -> Unit)? = null
 ) {
     val glass = LocalGlassTokens.current
     val clipboard = LocalClipboardManager.current
@@ -406,6 +407,18 @@ fun CodeTextEditorDialog(
                                 value = TextFieldValue(updated, TextRange(cursor))
                             }) {
                                 Icon(Icons.Outlined.ContentPaste, contentDescription = "Paste")
+                            }
+                            if (onSaveAs != null) {
+                                IconButton(
+                                    onClick = { onSaveAs(value.text) },
+                                    modifier = Modifier.testTag("code_editor_save_as_button")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Save,
+                                        contentDescription = "Save modified copy to folder",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
 

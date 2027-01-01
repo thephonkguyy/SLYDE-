@@ -28,7 +28,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -92,7 +94,9 @@ fun ApkEntryPreviewDialog(
     binaryOverride: ByteArray?,
     onDismiss: () -> Unit,
     onEditText: (() -> Unit)?,
-    onPlayMediaExternally: () -> Unit
+    onPlayMediaExternally: () -> Unit,
+    onDownloadEntry: (() -> Unit)? = null,
+    onSaveEntryAs: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val glass = LocalGlassTokens.current
@@ -244,6 +248,22 @@ fun ApkEntryPreviewDialog(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            if (onDownloadEntry != null) {
+                                IconButton(
+                                    onClick = onDownloadEntry,
+                                    modifier = Modifier.testTag("apk_preview_download_button")
+                                ) {
+                                    Icon(Icons.Outlined.Download, contentDescription = "Download file")
+                                }
+                            }
+                            if (onSaveEntryAs != null) {
+                                IconButton(
+                                    onClick = onSaveEntryAs,
+                                    modifier = Modifier.testTag("apk_preview_save_as_button")
+                                ) {
+                                    Icon(Icons.Outlined.Save, contentDescription = "Save file as")
+                                }
                             }
                             if (displayedText != null && !showRawHex) {
                                 IconButton(onClick = { clipboard.setText(AnnotatedString(displayedText)) }) {
