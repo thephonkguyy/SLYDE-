@@ -36,7 +36,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,6 +58,7 @@ import com.example.model.AutomationRule
 import com.example.model.AutomationRuleType
 import com.example.ui.components.AmbientBackdrop
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LiquidGlassSquashToggle
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.LocalGlassTokens
 import kotlinx.coroutines.launch
@@ -250,7 +250,7 @@ private fun AutomationRuleCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(
+                LiquidGlassSquashToggle(
                     checked = rule.isEnabled,
                     onCheckedChange = onToggle,
                     modifier = Modifier.testTag("switch_${rule.id}")

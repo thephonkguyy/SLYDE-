@@ -55,7 +55,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -81,6 +80,7 @@ import com.example.notifications.NotificationPreferences
 import com.example.notifications.ReminderFrequency
 import com.example.notifications.VaultNotificationPrivacy
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LiquidGlassSquashToggle
 import com.example.ui.components.ObsidianSegmentedControl
 import com.example.ui.components.slydeListItemMotion
 import com.example.ui.theme.AccentDanger
@@ -292,7 +292,7 @@ fun NotificationCenterScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(
+                        LiquidGlassSquashToggle(
                             checked = prefs.allNotificationsEnabled,
                             onCheckedChange = onMasterToggle,
                             modifier = Modifier.testTag("master_notifications_switch")
@@ -674,7 +674,7 @@ private fun CategoryCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Switch(
+                LiquidGlassSquashToggle(
                     checked = switchChecked,
                     onCheckedChange = onToggleEnabled,
                     modifier = Modifier.testTag("notif_switch_${category.name.lowercase()}")
@@ -1038,7 +1038,7 @@ private fun NotifSwitchRow(
             Text(text = title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
             Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        LiquidGlassSquashToggle(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

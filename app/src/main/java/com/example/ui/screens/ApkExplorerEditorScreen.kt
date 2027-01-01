@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Preview
 import androidx.compose.material.icons.rounded.WarningAmber
+import com.example.ui.components.LiquidGlassSquashToggle
 import com.example.ui.components.SlydeAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -75,7 +76,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -1133,7 +1133,7 @@ fun ApkExplorerEditorScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Switch(
+                                LiquidGlassSquashToggle(
                                     checked = signWithV1Key && !isXapkBundle,
                                     enabled = !isXapkBundle,
                                     onCheckedChange = { signWithV1Key = it }

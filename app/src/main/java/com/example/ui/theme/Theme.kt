@@ -79,22 +79,31 @@ fun SlydeFixTheme(
     content: @Composable () -> Unit
 ) {
     val primaryDark = when (accentPreset) {
-        AccentPreset.BLUE -> ElectricBlue
-        AccentPreset.VIOLET -> ElectricViolet
+        AccentPreset.RED -> AccentRed
+        AccentPreset.ORANGE -> AccentOrange
         AccentPreset.GREEN -> EmeraldGreen
-        AccentPreset.TITANIUM -> TitaniumSilver
+        AccentPreset.CYAN -> AccentSkyCyan
+        AccentPreset.BLUE -> ElectricBlue
+        AccentPreset.PURPLE -> ElectricViolet
+        AccentPreset.PINK -> AccentPink
     }
     val primaryAmoled = when (accentPreset) {
-        AccentPreset.BLUE -> AmoledAccent
-        AccentPreset.VIOLET -> ElectricViolet
+        AccentPreset.RED -> AccentRed
+        AccentPreset.ORANGE -> AccentOrange
         AccentPreset.GREEN -> AmoledSuccess
-        AccentPreset.TITANIUM -> TitaniumSilver
+        AccentPreset.CYAN -> AccentSkyCyan
+        AccentPreset.BLUE -> AmoledAccent
+        AccentPreset.PURPLE -> ElectricViolet
+        AccentPreset.PINK -> AccentPink
     }
     val primaryLight = when (accentPreset) {
-        AccentPreset.BLUE -> ElectricBlueDeep
-        AccentPreset.VIOLET -> ElectricVioletDeep
+        AccentPreset.RED -> AccentRedDeep
+        AccentPreset.ORANGE -> AccentOrangeDeep
         AccentPreset.GREEN -> EmeraldGreenDeep
-        AccentPreset.TITANIUM -> TitaniumSilverDeep
+        AccentPreset.CYAN -> AccentSkyCyanDeep
+        AccentPreset.BLUE -> ElectricBlueDeep
+        AccentPreset.PURPLE -> ElectricVioletDeep
+        AccentPreset.PINK -> AccentPinkDeep
     }
     val onPrimaryDark = Color(0xFF05080D)
 

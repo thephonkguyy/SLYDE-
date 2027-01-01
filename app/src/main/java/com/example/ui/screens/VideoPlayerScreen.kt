@@ -92,6 +92,7 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import com.example.ui.components.LiquidGlassSquashToggle
 import com.example.ui.components.LocalSlydeMotion
 import com.example.ui.components.SlydeAlertDialog
 import com.example.ui.components.SlydeEasing
@@ -104,7 +105,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -2554,7 +2554,7 @@ fun VideoPlayerScreen(
                                 Text(externalSubtitleName ?: "External Subtitles", style = MaterialTheme.typography.titleSmall)
                                 Text("${externalSubtitleCues.size} cues loaded", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Switch(checked = externalSubEnabled, onCheckedChange = { externalSubEnabled = it })
+                            LiquidGlassSquashToggle(checked = externalSubEnabled, onCheckedChange = { externalSubEnabled = it })
                         }
                         Text(
                             text = "Subtitle sync offset: ${if (subtitleOffsetMs >= 0) "+" else ""}${subtitleOffsetMs / 1000.0}s",

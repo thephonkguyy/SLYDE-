@@ -11,7 +11,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -67,7 +69,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -82,18 +83,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import com.example.data.local.SavedFolderEntity
 import com.example.data.system.DisplayRefreshRateHelper
@@ -115,16 +119,19 @@ import com.example.model.ThemeMode
 import com.example.model.VaultAccessMethod
 import com.example.model.ViewLayout
 import com.example.ui.components.GlassCard
-import com.example.ui.components.LiquidGlassDiagnostics
+import com.example.ui.components.LiquidGlassSquashToggle
 import com.example.ui.components.LocalSlydeMotion
 import com.example.ui.components.ObsidianSegmentedControl
+import com.example.ui.theme.AccentOrange
+import com.example.ui.theme.AccentPink
+import com.example.ui.theme.AccentRed
+import com.example.ui.theme.AccentSkyCyan
 import com.example.ui.theme.AccentSuccess
 import com.example.ui.theme.AccentWarning
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.LocalGlassTokens
-import com.example.ui.theme.TitaniumSilver
 
 private val PLAYBACK_SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
 
@@ -375,77 +382,118 @@ fun SettingsScreen(
 
         // APPEARANCE
         item(key = "settings_appearance") {
+            val themeSummary = if (settings.themeMode == ThemeMode.AMOLED) "Dark • AMOLED" else settings.themeMode.label
             ExpandableSettingsSection(
                 icon = Icons.Outlined.Palette,
                 title = "Appearance",
-                subtitle = "${settings.themeMode.label} • ${settings.accentPreset.label} • ${settings.glassIntensity.label}",
+                subtitle = "$themeSummary • ${settings.accentPreset.label} • ${settings.glassIntensity.label}",
                 expanded = expandAppearance,
                 animationsEnabled = settings.animationsEnabled,
                 onToggle = { expandAppearance = !expandAppearance }
             ) {
                 Text("Theme", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(8.dp))
-                val modes = ThemeMode.entries
+                val primaryModes = listOf(ThemeMode.DARK, ThemeMode.LIGHT)
+                val selectedThemeIndex = if (settings.themeMode == ThemeMode.LIGHT) 1 else 0
                 ObsidianSegmentedControl(
-                    options = modes.map { it.label },
-                    selectedIndex = modes.indexOf(settings.themeMode).coerceAtLeast(0),
-                    onSelect = { onThemeChange(modes[it]) },
+                    options = primaryModes.map { it.label },
+                    selectedIndex = selectedThemeIndex,
+                    onSelect = { index -> onThemeChange(primaryModes[index]) },
                     modifier = Modifier.testTag("theme_segmented_control")
+                )
+
+                Spacer(Modifier.height(10.dp))
+                SettingsToggleRow(
+                    title = "AMOLED Mode",
+                    subtitle = "Use a true black background for OLED displays.",
+                    checked = settings.themeMode == ThemeMode.AMOLED,
+                    onCheckedChange = { enabled ->
+                        onThemeChange(if (enabled) ThemeMode.AMOLED else ThemeMode.DARK)
+                    },
+                    modifier = Modifier.testTag("amoled_mode_toggle")
                 )
 
                 HorizontalDivider(Modifier.padding(vertical = 12.dp), color = glass.glassBorder)
                 Text("Accent Color", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .testTag("accent_palette_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     AccentPreset.entries.forEach { preset ->
                         val color = when (preset) {
-                            AccentPreset.BLUE -> ElectricBlue
-                            AccentPreset.VIOLET -> ElectricViolet
+                            AccentPreset.RED -> AccentRed
+                            AccentPreset.ORANGE -> AccentOrange
                             AccentPreset.GREEN -> EmeraldGreen
-                            AccentPreset.TITANIUM -> TitaniumSilver
+                            AccentPreset.CYAN -> AccentSkyCyan
+                            AccentPreset.BLUE -> ElectricBlue
+                            AccentPreset.PURPLE -> ElectricViolet
+                            AccentPreset.PINK -> AccentPink
                         }
-                        val selected = settings.accentPreset == preset
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) color.copy(alpha = 0.16f) else glass.glassSurfaceSecondary,
-                            border = BorderStroke(if (selected) 1.dp else 0.75.dp, if (selected) color.copy(alpha = 0.65f) else glass.glassBorder),
+                        val isSelected = settings.accentPreset == preset
+                        val swatchScale by animateFloatAsState(
+                            targetValue = if (isSelected) 1.06f else 1.0f,
+                            animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+                            label = "accent_scale_${preset.name}"
+                        )
+                        val ringColor by animateColorAsState(
+                            targetValue = if (isSelected) color else Color.Transparent,
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "accent_ring_${preset.name}"
+                        )
+                        val ringPadding by animateDpAsState(
+                            targetValue = if (isSelected) 3.dp else 0.dp,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+                            label = "accent_ring_pad_${preset.name}"
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
-                                .weight(1f)
                                 .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable { onAccentChange(preset) }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                                .semantics {
+                                    contentDescription = "${preset.label} accent color"
+                                    selected = isSelected
+                                }
                                 .testTag("accent_chip_${preset.name.lowercase()}")
                         ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .scale(swatchScale)
+                                    .border(
+                                        width = if (isSelected) 1.75.dp else 0.dp,
+                                        color = ringColor,
+                                        shape = CircleShape
+                                    )
+                                    .padding(ringPadding.coerceAtLeast(0.dp))
+                                    .clip(CircleShape)
+                                    .background(color)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .background(color)
-                                        .border(if (selected) 2.dp else 0.dp, if (selected) Color.White.copy(alpha = 0.85f) else Color.Transparent, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (selected) {
-                                        Icon(
-                                            Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = if (color.luminance() > 0.5f) Color.Black else Color.White,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
-                                Text(
-                                    preset.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1
-                                )
                             }
+                            Text(
+                                text = preset.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -468,14 +516,6 @@ fun SettingsScreen(
                     onCheckedChange = onLiquidGlassChange,
                     modifier = Modifier.testTag("liquid_glass_toggle")
                 )
-
-                Spacer(Modifier.height(10.dp))
-                LiquidGlassDiagnosticsCard(
-                    liquidGlassEnabled = settings.liquidGlassEnabled,
-                    glassIntensity = settings.glassIntensity,
-                    themeMode = settings.themeMode
-                )
-
             }
         }
 
@@ -1363,7 +1403,7 @@ private fun SettingsToggleRow(
             Text(text = title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
             Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        LiquidGlassSquashToggle(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -1447,129 +1487,3 @@ private fun PermissionStatusRow(
     }
 }
 
-@Composable
-private fun LiquidGlassDiagnosticsCard(
-    liquidGlassEnabled: Boolean,
-    glassIntensity: GlassIntensity,
-    themeMode: ThemeMode
-) {
-    val glass = LocalGlassTokens.current
-    val context = LocalContext.current
-    @Suppress("DEPRECATION")
-    val clipboard = LocalClipboardManager.current
-    val diag by LiquidGlassDiagnostics.state.collectAsStateWithLifecycle()
-    var copiedFeedback by remember { mutableStateOf(false) }
-
-    LaunchedEffect(context, liquidGlassEnabled, glassIntensity, themeMode) {
-        LiquidGlassDiagnostics.updateDeviceContext(context)
-    }
-    LaunchedEffect(copiedFeedback) {
-        if (copiedFeedback) {
-            kotlinx.coroutines.delay(1800L)
-            copiedFeedback = false
-        }
-    }
-
-    val levelColor = when (diag.activeGlassLevel) {
-        com.example.ui.components.LiquidGlassLevel.LIQUID -> AccentSuccess
-        com.example.ui.components.LiquidGlassLevel.FROSTED -> AccentWarning
-        com.example.ui.components.LiquidGlassLevel.FLAT -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = glass.glassSurfaceSecondary,
-        border = BorderStroke(0.75.dp, glass.glassBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("liquid_glass_diagnostics_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Glass Diagnostics",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "Level: ${diag.activeGlassLevel.label}",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = levelColor,
-                    modifier = Modifier.testTag("liquid_glass_active_level")
-                )
-            }
-            Text(
-                text = "${diag.activeTierLabel} • API ${diag.sdkInt} • ${diag.gpuRenderer}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "Shader: ${diag.agslShaderStatus.label} • Backdrop: ${diag.backdropStatus.label}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "Refraction: ${diag.refractionStatus}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("liquid_glass_refraction_status")
-            )
-            val pacingText = if (diag.measuredFps != null && diag.avgFrameMs != null && diag.frameSampleCount > 0) {
-                "Measured: ${"%.1f".format(diag.measuredFps)} FPS (${"%.1f".format(diag.avgFrameMs)} ms avg, ${diag.frameSampleCount} frames)"
-            } else {
-                "Measured: Not sampled yet"
-            }
-            Text(
-                text = pacingText,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = diag.fallbackReason,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
-            diag.lastRuntimeError?.let { errText ->
-                Text(
-                    text = "Last error: $errText",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AccentWarning,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(diag.formatReport()))
-                        copiedFeedback = true
-                    },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("copy_glass_diagnostics_button")
-                ) {
-                    Text(if (copiedFeedback) "Report Copied" else "Copy Report")
-                }
-            }
-        }
-    }
-}

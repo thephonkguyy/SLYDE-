@@ -2044,7 +2044,7 @@ fun FloatingCapsuleNavigationBar(
                     .union(WindowInsets.systemGestures.only(WindowInsetsSides.Bottom))
                     .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             )
-            .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 18.dp),
+            .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Box(

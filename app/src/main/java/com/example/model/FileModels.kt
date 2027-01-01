@@ -49,10 +49,13 @@ enum class ThemeMode(val label: String) {
 }
 
 enum class AccentPreset(val label: String) {
-    BLUE("Blue"),
-    VIOLET("Violet"),
+    RED("Red"),
+    ORANGE("Orange"),
     GREEN("Green"),
-    TITANIUM("Titanium")
+    CYAN("Cyan"),
+    BLUE("Blue"),
+    PURPLE("Purple"),
+    PINK("Pink")
 }
 
 enum class GlassIntensity(val label: String) {

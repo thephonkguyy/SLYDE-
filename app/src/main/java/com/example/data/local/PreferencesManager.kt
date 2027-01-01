@@ -99,7 +99,13 @@ class PreferencesManager(private val context: Context) {
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         AppSettings(
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.AMOLED,
-            accentPreset = prefs[Keys.ACCENT_PRESET]?.let { runCatching { AccentPreset.valueOf(it) }.getOrNull() } ?: AccentPreset.BLUE,
+            accentPreset = prefs[Keys.ACCENT_PRESET]?.let { saved ->
+                when (saved) {
+                    "VIOLET" -> AccentPreset.PURPLE
+                    "TITANIUM" -> AccentPreset.CYAN
+                    else -> runCatching { AccentPreset.valueOf(saved) }.getOrNull()
+                }
+            } ?: AccentPreset.BLUE,
             glassIntensity = prefs[Keys.GLASS_INTENSITY]?.let { runCatching { GlassIntensity.valueOf(it) }.getOrNull() } ?: GlassIntensity.BALANCED,
             liquidGlassEnabled = prefs[Keys.LIQUID_GLASS_ENABLED] ?: false,
             cardDensity = prefs[Keys.CARD_DENSITY]?.let { runCatching { CardDensity.valueOf(it) }.getOrNull() } ?: CardDensity.ROUNDED,

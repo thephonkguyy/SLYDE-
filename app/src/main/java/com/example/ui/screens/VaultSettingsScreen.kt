@@ -42,7 +42,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -62,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.FileFormatUtils
 import com.example.ui.components.AmbientBackdrop
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LiquidGlassSquashToggle
 import com.example.ui.components.VaultStrictBindingWarningDialog
 import com.example.ui.components.slydeListItemMotion
 import com.example.ui.theme.AccentDanger
@@ -591,6 +591,6 @@ private fun VaultToggleRow(
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        LiquidGlassSquashToggle(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
