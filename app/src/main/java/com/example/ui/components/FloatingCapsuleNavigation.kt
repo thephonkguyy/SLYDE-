@@ -241,9 +241,10 @@ half4 main(float2 fragCoord) {
     rgb = mix(float3(luma), rgb, 1.10);
 
     // Subtle internal glass thickness absorption just inside the curved perimeter
+    // Reduced on dark/AMOLED OLED backgrounds so refraction never merges into a dark slab
     float tDepth = (distIn - safeRim * 0.46) / max(safeRim * 0.24, 1.0);
     float thicknessBand = exp(-(tDepth * tDepth));
-    rgb *= 1.0 - thicknessBand * mix(0.045, 0.14, isDark);
+    rgb *= 1.0 - thicknessBand * mix(0.04, 0.085, isDark);
 
     // Tiny curved liquid specular highlights ONLY along upper and lower outer glass edges
     // Scaled relative to density-aware safeRim for consistent delicacy on all screen DPIs
@@ -256,13 +257,13 @@ half4 main(float2 fragCoord) {
     // Delicate off-axis corner glint mimicking water tension wrapping around rounded ends
     float2 keyDir = normalize(float2(-0.38, -0.92));
     float fresnelKey = pow(max(dot(normal, keyDir), 0.0001), 3.0) * lipProfile;
-    float fresnelBounce = pow(max(-dot(normal, keyDir), 0.0001), 3.4) * lipProfile * 0.48;
+    float fresnelBounce = pow(max(-dot(normal, keyDir), 0.0001), 3.4) * lipProfile * 0.52;
 
-    float edgeHighlight = ((upperArc + lowerArc * 0.62) * lipProfile * mix(0.20, 0.22, isDark))
-        + ((fresnelKey + fresnelBounce) * mix(0.18, 0.20, isDark));
+    float edgeHighlight = ((upperArc + lowerArc * 0.68) * lipProfile * mix(0.24, 0.28, isDark))
+        + ((fresnelKey + fresnelBounce) * mix(0.22, 0.26, isDark));
 
     // Soft cool cyan/white caustic crest riding the traveling perimeter ripple
-    float3 rippleCaustic = float3(0.74, 0.92, 1.0) * (edgeRipple * lipProfile * mix(0.22, 0.24, isDark));
+    float3 rippleCaustic = float3(0.74, 0.92, 1.0) * (edgeRipple * lipProfile * mix(0.24, 0.28, isDark));
 
     rgb = clamp(rgb + float3(edgeHighlight) + rippleCaustic, float3(0.0), float3(1.0));
     return half4(half3(rgb), half(1.0));
@@ -759,13 +760,14 @@ private fun SelectionLensDisc(
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val hasLiveIconLayer = navContentLayer != null && useAgslShader && !isUnderRowFallback
 
-    // Micro-blur (2.dp on API 33+): razor-clear optical magnifying lens, sharper than the bar
-    val discBlurPx = with(density) { (if (useAgslShader) 2.0.dp else 3.5.dp).toPx() }.safeFinite(0f)
+    // Intensity-calibrated micro-blur so high-frequency edges visibly refract inside the magnifying lens
+    val intensityProfile = resolveGlassIntensityProfile(LocalGlassTokens.current.glassIntensity)
+    val discBlurPx = with(density) { (if (useAgslShader) intensityProfile.agslDiscBlurDp.dp else 3.2.dp).toPx() }.safeFinite(0f)
     val rimPx = with(density) { 10.5.dp.toPx() }.safeFinite(1f)
-    val edgeRefractPx = with(density) { 6.2.dp.toPx() }.safeFinite(0f)
-    val chromaPx = with(density) { 0.92.dp.toPx() }.safeFinite(0f)
-    val iconEdgeRefractPx = with(density) { 1.3.dp.toPx() }.safeFinite(0f)
-    val iconChromaPx = with(density) { 0.22.dp.toPx() }.safeFinite(0f)
+    val edgeRefractPx = with(density) { (6.2f * intensityProfile.refractionScale).dp.toPx() }.safeFinite(0f)
+    val chromaPx = with(density) { (0.92f * intensityProfile.chromaScale).dp.toPx() }.safeFinite(0f)
+    val iconEdgeRefractPx = with(density) { (1.3f * intensityProfile.refractionScale).dp.toPx() }.safeFinite(0f)
+    val iconChromaPx = with(density) { (0.22f * intensityProfile.chromaScale).dp.toPx() }.safeFinite(0f)
     // Match Compose Modifier.padding(vertical = 2.dp) integer layout rounding exactly on fractional DPI phones
     val innerPadTopPx = with(density) { 2.dp.roundToPx().toFloat() }.safeFinite(0f)
 
@@ -1195,12 +1197,16 @@ private fun LiquidGlassBackdropLayer(
         supportsLiveBackdrop &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
-    // Crisp 6.5.dp blur on API 33+ lets optical magnification & edge bending read clearly;
-    // slightly softer 10.5.dp fallback blur on API 31–32 without shader optics.
-    val blurRadiusPx = with(density) { (if (useAgslShader) 6.5.dp else 10.5.dp).toPx() }.safeFinite(0f)
+    // Intensity-calibrated blur lets high-frequency edges survive into the refraction pass
+    val intensityProfile = resolveGlassIntensityProfile(LocalGlassTokens.current.glassIntensity)
+    val blurRadiusPx = with(density) {
+        (if (useAgslShader) intensityProfile.agslCapsuleBlurDp.dp else intensityProfile.fallbackBlurDp.dp).toPx()
+    }.safeFinite(0f)
     val rimPx = with(density) { (if (isCircularDroplet) 11.dp else 13.dp).toPx() }.safeFinite(1f)
-    val rimRefractionPx = with(density) { (if (isCircularDroplet) 5.5.dp else 6.8.dp).toPx() }.safeFinite(0f)
-    val rimChromaPx = with(density) { 0.85.dp.toPx() }.safeFinite(0f)
+    val rimRefractionPx = with(density) {
+        ((if (isCircularDroplet) 5.5f else 6.8f) * intensityProfile.refractionScale).dp.toPx()
+    }.safeFinite(0f)
+    val rimChromaPx = with(density) { (0.85f * intensityProfile.chromaScale).dp.toPx() }.safeFinite(0f)
 
     // Cache Gaussian blur RenderEffect and compiled RuntimeShader once
     val cachedBlurEffect = remember(supportsLiveBackdrop, blurRadiusPx) {
@@ -1467,13 +1473,19 @@ fun FloatingCapsuleNavigationBar(
     if (tabs.isEmpty()) return
 
     val glass = LocalGlassTokens.current
+    val intensityProfile = remember(glass.glassIntensity) {
+        resolveGlassIntensityProfile(glass.glassIntensity)
+    }
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val frameMonitor = remember { LiquidGlassFrameMonitor() }
     var gpuInfo by remember { mutableStateOf(LiquidGlassGpuProbe.currentInfo()) }
     LaunchedEffect(liquidGlassEnabled) {
         if (liquidGlassEnabled && gpuInfo == null) {
-            gpuInfo = LiquidGlassGpuProbe.probeOnceAsync()
+            gpuInfo = LiquidGlassGpuProbe.probeOnceAsync().also {
+                LiquidGlassDiagnostics.recordGpuProbe(it)
+            }
         }
     }
     val glassCapabilities = remember(liquidGlassEnabled, gpuInfo) {
@@ -1625,23 +1637,62 @@ fun FloatingCapsuleNavigationBar(
         (effectiveTier == LiquidGlassRenderTier.AGSL_SHADER ||
             effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR ||
             (effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP && activeBitmapSnapshot != null))
+    val hasLiveBackdropSample = when (effectiveTier) {
+        LiquidGlassRenderTier.AGSL_SHADER,
+        LiquidGlassRenderTier.RENDER_EFFECT_BLUR -> effectiveBackdropLayer != null && backdropState?.isReady == true
+        LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP -> activeBitmapSnapshot != null
+        LiquidGlassRenderTier.CANVAS_OPTICAL -> false
+    }
+    val navThemeMode = when {
+        glass.isAmoled -> com.example.model.ThemeMode.AMOLED
+        isDark -> com.example.model.ThemeMode.DARK
+        else -> com.example.model.ThemeMode.LIGHT
+    }
+    LaunchedEffect(
+        liquidGlassEnabled,
+        glass.glassIntensity,
+        navThemeMode,
+        effectiveTier,
+        hasLiveBackdropSample,
+        glassCapabilities.isHardwareAccelerated,
+        stripCapturer.captureFailed
+    ) {
+        LiquidGlassDiagnostics.recordActivePipeline(
+            liquidGlassEnabled = liquidGlassEnabled,
+            glassIntensity = glass.glassIntensity,
+            themeMode = navThemeMode,
+            hardwareAccelerated = glassCapabilities.isHardwareAccelerated,
+            effectiveTier = effectiveTier,
+            hasLiveBackdropSample = hasLiveBackdropSample,
+            bitmapCaptureFailed = stripCapturer.captureFailed
+        )
+    }
+    LaunchedEffect(clampedSelected, isDirectDragging, isMorphing, liquidGlassEnabled) {
+        if (liquidGlassEnabled && (isDirectDragging || isMorphing)) {
+            frameMonitor.pulse(1200L)
+        } else if (liquidGlassEnabled) {
+            frameMonitor.pulse(750L)
+        }
+    }
+    DisposableEffect(frameMonitor) {
+        onDispose { frameMonitor.stop() }
+    }
     val primaryColor = MaterialTheme.colorScheme.primary
     val liquidAccent = remember(primaryColor, isDark) {
         resolveLiquidAccent(primaryColor, isDark)
     }
 
-    // Transparent optical glass when Liquid Glass is ON; clean solid surface when OFF (Normal Mode).
-    // Fallback tiers (API 24–30 without captured strip) stay genuinely luminous & translucent.
+    // Intensity-calibrated optical glass body tint when Liquid Glass is ON; clean solid surface when OFF (Normal Mode).
     val capsuleFill = when {
         !liquidGlassEnabled && glass.isAmoled -> Color(0xF511141B)
         !liquidGlassEnabled && isDark -> Color(0xF5161B24)
         !liquidGlassEnabled -> glass.navBarSurface
-        hasLiveBlur && glass.isAmoled -> Color(0x38080B12)
-        hasLiveBlur && isDark -> Color(0x2E0B1018)
-        hasLiveBlur -> Color(0x4CF1F5FA)
-        glass.isAmoled -> Color(0x4E090D15)
-        isDark -> Color(0x460E1520)
-        else -> Color(0x6EF1F5FA)
+        hasLiveBlur && glass.isAmoled -> Color(0xFF080B12).copy(alpha = intensityProfile.amoledTintAlpha)
+        hasLiveBlur && isDark -> Color(0xFF0B1018).copy(alpha = intensityProfile.darkTintAlpha)
+        hasLiveBlur -> Color(0xFFF1F5FA).copy(alpha = intensityProfile.lightTintAlpha)
+        glass.isAmoled -> Color(0xFF090D15).copy(alpha = intensityProfile.fallbackAmoledTintAlpha)
+        isDark -> Color(0xFF0E1520).copy(alpha = intensityProfile.fallbackDarkTintAlpha)
+        else -> Color(0xFFF1F5FA).copy(alpha = intensityProfile.fallbackLightTintAlpha)
     }
     val capsuleBorderBrush = remember(isDark, glass.isAmoled) {
         liquidGlassBorderBrush(isDark = isDark, isAmoled = glass.isAmoled)
@@ -2876,16 +2927,19 @@ private fun SwipeClearActionButton(
         label = "swipeClearDropProgress"
     )
 
+    val swipeIntensityProfile = remember(glass.glassIntensity) {
+        resolveGlassIntensityProfile(glass.glassIntensity)
+    }
     val buttonSurface = when {
         !liquidGlassEnabled && glass.isAmoled -> Color(0xF511141B)
         !liquidGlassEnabled && isDark -> Color(0xF5161B24)
         !liquidGlassEnabled -> glass.navBarSurface
-        hasLiveBlur && glass.isAmoled -> Color(0x38080C14)
-        hasLiveBlur && isDark -> Color(0x2E0B1018)
-        hasLiveBlur -> Color(0x4CF1F5FA)
-        glass.isAmoled -> Color(0x4E0B0E16)
-        isDark -> Color(0x4610151E)
-        else -> Color(0x6EF1F5FA)
+        hasLiveBlur && glass.isAmoled -> Color(0xFF080C14).copy(alpha = swipeIntensityProfile.amoledTintAlpha)
+        hasLiveBlur && isDark -> Color(0xFF0B1018).copy(alpha = swipeIntensityProfile.darkTintAlpha)
+        hasLiveBlur -> Color(0xFFF1F5FA).copy(alpha = swipeIntensityProfile.lightTintAlpha)
+        glass.isAmoled -> Color(0xFF0B0E16).copy(alpha = swipeIntensityProfile.fallbackAmoledTintAlpha)
+        isDark -> Color(0xFF10151E).copy(alpha = swipeIntensityProfile.fallbackDarkTintAlpha)
+        else -> Color(0xFFF1F5FA).copy(alpha = swipeIntensityProfile.fallbackLightTintAlpha)
     }
     val borderBrush = remember(isDark, liquidAccent) {
         Brush.verticalGradient(

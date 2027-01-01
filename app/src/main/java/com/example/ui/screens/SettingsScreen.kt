@@ -85,12 +85,15 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.core.animateFloatAsState
 import com.example.data.local.SavedFolderEntity
 import com.example.data.system.DisplayRefreshRateHelper
@@ -112,6 +115,7 @@ import com.example.model.ThemeMode
 import com.example.model.VaultAccessMethod
 import com.example.model.ViewLayout
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LiquidGlassDiagnostics
 import com.example.ui.components.LocalSlydeMotion
 import com.example.ui.components.ObsidianSegmentedControl
 import com.example.ui.theme.AccentSuccess
@@ -463,6 +467,13 @@ fun SettingsScreen(
                     checked = settings.liquidGlassEnabled,
                     onCheckedChange = onLiquidGlassChange,
                     modifier = Modifier.testTag("liquid_glass_toggle")
+                )
+
+                Spacer(Modifier.height(10.dp))
+                LiquidGlassDiagnosticsCard(
+                    liquidGlassEnabled = settings.liquidGlassEnabled,
+                    glassIntensity = settings.glassIntensity,
+                    themeMode = settings.themeMode
                 )
 
             }
@@ -1433,5 +1444,115 @@ private fun PermissionStatusRow(
             )
         }
         TextButton(onClick = onClick) { Text(actionLabel) }
+    }
+}
+
+@Composable
+private fun LiquidGlassDiagnosticsCard(
+    liquidGlassEnabled: Boolean,
+    glassIntensity: GlassIntensity,
+    themeMode: ThemeMode
+) {
+    val glass = LocalGlassTokens.current
+    val context = LocalContext.current
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    val diag by LiquidGlassDiagnostics.state.collectAsStateWithLifecycle()
+    var copiedFeedback by remember { mutableStateOf(false) }
+
+    LaunchedEffect(context, liquidGlassEnabled, glassIntensity, themeMode) {
+        LiquidGlassDiagnostics.updateDeviceContext(context)
+    }
+    LaunchedEffect(copiedFeedback) {
+        if (copiedFeedback) {
+            kotlinx.coroutines.delay(1800L)
+            copiedFeedback = false
+        }
+    }
+
+    val levelColor = when (diag.activeGlassLevel) {
+        com.example.ui.components.LiquidGlassLevel.LIQUID -> AccentSuccess
+        com.example.ui.components.LiquidGlassLevel.FROSTED -> AccentWarning
+        com.example.ui.components.LiquidGlassLevel.FLAT -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = glass.glassSurfaceSecondary,
+        border = BorderStroke(0.75.dp, glass.glassBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("liquid_glass_diagnostics_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Glass Diagnostics",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Level: ${diag.activeGlassLevel.label}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = levelColor,
+                    modifier = Modifier.testTag("liquid_glass_active_level")
+                )
+            }
+            Text(
+                text = "Engine: ${diag.activeRenderTier.name} • API ${diag.sdkInt} • ${diag.gpuRenderer}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Shader: ${diag.agslShaderStatus.label} • Backdrop: ${diag.backdropStatus.label}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            val pacingText = if (diag.measuredFps != null && diag.avgFrameMs != null && diag.frameSampleCount > 0) {
+                "Measured: ${"%.1f".format(diag.measuredFps)} FPS (${"%.1f".format(diag.avgFrameMs)} ms avg, ${diag.frameSampleCount} frames)"
+            } else {
+                "Measured: Not sampled yet"
+            }
+            Text(
+                text = pacingText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = diag.fallbackReason,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(diag.formatReport()))
+                        copiedFeedback = true
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("copy_glass_diagnostics_button")
+                ) {
+                    Text(if (copiedFeedback) "Report Copied" else "Copy Report")
+                }
+            }
+        }
     }
 }

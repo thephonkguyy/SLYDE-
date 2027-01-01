@@ -216,6 +216,13 @@ class LiquidBackdropStripCapturer(
             fullHeightPx = stripHeightPx,
             version = versionCounter
         )
+        if (versionCounter == 1) {
+            LiquidGlassDiagnostics.recordBackdropSample(
+                status = GlassBackdropStatus.SAMPLING_OK,
+                widthPx = outBitmap.width,
+                heightPx = outBitmap.height
+            )
+        }
     }
 
     private fun ensureBackBuffer(width: Int, height: Int): Bitmap {
@@ -232,10 +239,15 @@ class LiquidBackdropStripCapturer(
         consecutiveFailures++
         if (consecutiveFailures == 1) {
             Log.w(OPTICS_LOG_TAG, "Android <=11 backdrop optics: $reason (attempt $consecutiveFailures)", err)
+            LiquidGlassDiagnostics.recordRuntimeError("stripCapture", err)
         }
         if (consecutiveFailures >= 3) {
             captureFailed = true
             Log.w(OPTICS_LOG_TAG, "Android <=11 backdrop optics switched to CANVAS_OPTICAL fallback after repeated failures")
+            LiquidGlassDiagnostics.recordBackdropSample(
+                status = GlassBackdropStatus.FAILED,
+                error = "$reason (after 3 attempts)"
+            )
         }
     }
 

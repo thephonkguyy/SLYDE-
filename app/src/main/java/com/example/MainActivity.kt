@@ -89,6 +89,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
@@ -123,7 +125,10 @@ import com.example.ui.components.DeletionConfirmDialog
 import com.example.ui.components.FileInfoSheet
 import com.example.ui.components.BackdropLayerState
 import com.example.ui.components.FloatingCapsuleNavigationBar
+import com.example.ui.components.GlassBackdropStatus
 import com.example.ui.components.LiquidGlassCapabilities
+import com.example.ui.components.LiquidGlassDiagnostics
+import com.example.ui.components.LiquidGlassWarmup
 import com.example.ui.components.rememberLiquidMorphController
 import com.example.ui.components.FolderPickerDialog
 import com.example.data.system.DisplayRefreshRateHelper
@@ -743,6 +748,16 @@ private fun SlydeFixRoot(
         navMorphController.animateToExpanded()
         SlydeNavigator.navigateToTab(navController, tab.route)
     }
+    val rootDensity = LocalDensity.current
+    val rootLayoutDirection = LocalLayoutDirection.current
+    LaunchedEffect(settings.liquidGlassEnabled) {
+        if (settings.liquidGlassEnabled) {
+            LiquidGlassWarmup.ensureWarmedUp(context)
+        } else {
+            LiquidGlassDiagnostics.updateDeviceContext(context)
+            LiquidGlassDiagnostics.recordBackdropSample(GlassBackdropStatus.DISABLED)
+        }
+    }
     val supportsNavBackdropBlur = remember(settings.liquidGlassEnabled) {
         settings.liquidGlassEnabled &&
             LiquidGlassCapabilities.supportsLiveBackdropCapture(retryIfPreviouslyFailed = true)
@@ -972,12 +987,20 @@ private fun SlydeFixRoot(
                                     try {
                                         val recW = size.width.roundToInt().coerceAtLeast(1)
                                         val recH = size.height.roundToInt().coerceAtLeast(1)
-                                        navBackdropLayer.record(size = IntSize(recW, recH)) {
+                                        navBackdropLayer.record(
+                                            density = rootDensity,
+                                            layoutDirection = rootLayoutDirection,
+                                            size = IntSize(recW, recH)
+                                        ) {
                                             this@drawWithContent.drawContent()
                                         }
                                         recordedOk = true
                                     } catch (err: Throwable) {
                                         navBackdropState.isReady = false
+                                        LiquidGlassDiagnostics.recordBackdropSample(
+                                            status = GlassBackdropStatus.FAILED,
+                                            error = "navBackdropLayer.record: ${err.message}"
+                                        )
                                         if (!loggedBackdropError) {
                                             loggedBackdropError = true
                                             android.util.Log.w("LiquidGlass", "navBackdropLayer.record failed", err)
@@ -988,14 +1011,26 @@ private fun SlydeFixRoot(
                                     if (recordedOk && !navBackdropLayer.isReleased) {
                                         try {
                                             drawLayer(navBackdropLayer)
-                                            navBackdropState.isReady =
-                                                navBackdropLayer.size.width > 0 &&
-                                                    navBackdropLayer.size.height > 0
-                                            if (navBackdropState.isReady) {
+                                            val ready = navBackdropLayer.size.width > 0 &&
+                                                navBackdropLayer.size.height > 0
+                                            val wasReady = navBackdropState.isReady
+                                            navBackdropState.isReady = ready
+                                            if (ready) {
+                                                if (!wasReady) {
+                                                    LiquidGlassDiagnostics.recordBackdropSample(
+                                                        status = GlassBackdropStatus.SAMPLING_OK,
+                                                        widthPx = navBackdropLayer.size.width,
+                                                        heightPx = navBackdropLayer.size.height
+                                                    )
+                                                }
                                                 navBackdropState.notifyContentUpdated()
                                             }
                                         } catch (err: Throwable) {
                                             navBackdropState.isReady = false
+                                            LiquidGlassDiagnostics.recordBackdropSample(
+                                                status = GlassBackdropStatus.FAILED,
+                                                error = "navBackdropLayer.drawLayer: ${err.message}"
+                                            )
                                             if (!loggedBackdropError) {
                                                 loggedBackdropError = true
                                                 android.util.Log.w("LiquidGlass", "navBackdropLayer drawLayer failed", err)

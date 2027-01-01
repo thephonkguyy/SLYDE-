@@ -101,12 +101,19 @@ internal class LiquidGlassShaderPool(
 @Composable
 internal fun rememberLiquidGlassShaderPool(
     enabled: Boolean,
-    panelBlurAgslDp: Dp = 6.5.dp,
-    panelBlurFallbackDp: Dp = 10.5.dp,
-    lensBlurAgslDp: Dp = 2.0.dp,
-    lensBlurFallbackDp: Dp = 3.5.dp
+    panelBlurAgslDp: Dp? = null,
+    panelBlurFallbackDp: Dp? = null,
+    lensBlurAgslDp: Dp? = null,
+    lensBlurFallbackDp: Dp? = null
 ): LiquidGlassShaderPool {
     val density = LocalDensity.current
+    val intensityProfile = resolveGlassIntensityProfile(
+        com.example.ui.theme.LocalGlassTokens.current.glassIntensity
+    )
+    val effectivePanelAgsl = panelBlurAgslDp ?: intensityProfile.agslCapsuleBlurDp.dp
+    val effectivePanelFallback = panelBlurFallbackDp ?: intensityProfile.fallbackBlurDp.dp
+    val effectiveLensAgsl = lensBlurAgslDp ?: intensityProfile.agslDiscBlurDp.dp
+    val effectiveLensFallback = lensBlurFallbackDp ?: 3.5.dp
     val baseTier = remember(enabled) {
         if (enabled) LiquidGlassCapabilities.detect(retryIfPreviouslyFailed = true).tier
         else LiquidGlassRenderTier.CANVAS_OPTICAL
@@ -120,8 +127,8 @@ internal fun rememberLiquidGlassShaderPool(
         baseTier == LiquidGlassRenderTier.AGSL_SHADER &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
-    val panelBlurPx = with(density) { (if (useAgsl) panelBlurAgslDp else panelBlurFallbackDp).toPx() }.safeFinite(0f)
-    val lensBlurPx = with(density) { (if (useAgsl) lensBlurAgslDp else lensBlurFallbackDp).toPx() }.safeFinite(0f)
+    val panelBlurPx = with(density) { (if (useAgsl) effectivePanelAgsl else effectivePanelFallback).toPx() }.safeFinite(0f)
+    val lensBlurPx = with(density) { (if (useAgsl) effectiveLensAgsl else effectiveLensFallback).toPx() }.safeFinite(0f)
 
     return remember(enabled, baseTier, supportsLiveBackdrop, useAgsl, panelBlurPx, lensBlurPx) {
         if (!enabled || !supportsLiveBackdrop || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
