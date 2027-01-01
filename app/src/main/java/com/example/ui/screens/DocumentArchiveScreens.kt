@@ -62,6 +62,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -546,6 +547,11 @@ fun ArchiveViewerScreen(
     var inspectResult by remember(item.uri) { mutableStateOf<ArchiveInspectResult?>(null) }
     var error by remember(item.uri) { mutableStateOf<String?>(null) }
     var selectedEntries by remember(item.uri) { mutableStateOf<Set<String>>(emptySet()) }
+    DisposableEffect(Unit) {
+        onDispose {
+            selectedEntries = emptySet()
+        }
+    }
     var showDestSheet by remember { mutableStateOf(false) }
     var extractSelectedOnly by remember { mutableStateOf(false) }
 

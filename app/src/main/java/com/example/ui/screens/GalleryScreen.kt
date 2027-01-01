@@ -161,6 +161,11 @@ fun GalleryScreen(
     var sortOption by remember(defaultSort) { mutableStateOf(defaultSort) }
     var showSortMenu by remember { mutableStateOf(false) }
     var selectedIds by remember(activeTab, selectedBucket) { mutableStateOf<Set<String>>(emptySet()) }
+    DisposableEffect(Unit) {
+        onDispose {
+            selectedIds = emptySet()
+        }
+    }
 
     BackHandler(enabled = selectedBucket != null) {
         selectedBucket = null

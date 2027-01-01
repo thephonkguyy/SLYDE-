@@ -53,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -150,6 +151,11 @@ fun FilesScreen(
 
     var showSortMenu by remember { mutableStateOf(false) }
     var selectedIds by remember(browser.currentLocation) { mutableStateOf<Set<String>>(emptySet()) }
+    DisposableEffect(Unit) {
+        onDispose {
+            selectedIds = emptySet()
+        }
+    }
     val browserListState = rememberLazyListState()
     val effectiveVisibility = remember(storageVisibility, showHiddenFiles) {
         storageVisibility.copy(hideHiddenFiles = !showHiddenFiles && storageVisibility.hideHiddenFiles)

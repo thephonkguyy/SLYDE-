@@ -141,6 +141,7 @@ import com.example.ui.screens.BinScreen
 import com.example.ui.screens.CleanupScreen
 import com.example.ui.screens.DeviceMonitorScreen
 import com.example.ui.screens.AppManagerScreen
+import com.example.ui.screens.ApkEditorWorkspaceScreen
 import com.example.ui.screens.ClipboardManagerScreen
 import com.example.ui.screens.FileConverterScreen
 import com.example.ui.screens.AutomationCenterScreen
@@ -1306,6 +1307,9 @@ private fun SlydeFixRoot(
                         onOpenAppManager = {
                             SlydeNavigator.navigateSingleTop(navController, Routes.APP_MANAGER)
                         },
+                        onOpenApkEditor = {
+                            SlydeNavigator.navigateSingleTop(navController, Routes.APK_EDITOR)
+                        },
                         onOpenClipboardManager = {
                             SlydeNavigator.navigateSingleTop(navController, Routes.CLIPBOARD_MANAGER)
                         },
@@ -1597,6 +1601,14 @@ private fun SlydeFixRoot(
                     AppManagerScreen(
                         onBack = { SlydeNavigator.navigateBackSafely(navController) },
                         onEditApplication = { workingFile -> viewModel.openRebuiltApkFile(workingFile) }
+                    )
+                }
+
+                composable(Routes.APK_EDITOR) {
+                    ApkEditorWorkspaceScreen(
+                        onBack = { SlydeNavigator.navigateBackSafely(navController) },
+                        onOpenApkFile = { file -> viewModel.openRebuiltApkFile(file) },
+                        onPickSafApk = { openDocumentLauncher.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream", "*/*")) }
                     )
                 }
 

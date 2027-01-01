@@ -200,6 +200,63 @@ fun VaultSettingsScreen(
                     }
                 }
 
+                // Vault Security Center (Monitoring & Smart Recommendations)
+                item(key = "vs_security_center") {
+                    GlassCard(
+                        cornerRadius = 22.dp,
+                        contentPadding = PaddingValues(16.dp),
+                        modifier = Modifier.slydeListItemMotion(vaultSettingsListState, "vs_security_center")
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(
+                                imageVector = Icons.Outlined.Shield,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Vault Security Center", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "Intelligent offline monitoring & recommendations",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        HorizontalDivider(color = glass.glassBorder)
+                        Spacer(Modifier.height(10.dp))
+
+                        val recommendations = mutableListOf<String>()
+                        if (settings.autoLockTimeout != VaultAutoLockTimeout.IMMEDIATE) {
+                            recommendations.add("Recommendation: Set Auto-Lock Timeout to 'Immediate' when leaving the Vault.")
+                        }
+                        if (!settings.recoveryKeyConfigured) {
+                            recommendations.add("Recommendation: Generate a Backup Recovery Key in case your screen lock changes.")
+                        }
+                        if (!settings.hideFromRecents) {
+                            recommendations.add("Recommendation: Enable Recents preview hiding & screenshot protection.")
+                        }
+
+                        if (recommendations.isEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = AccentSuccess, modifier = Modifier.size(16.dp))
+                                Text("All security recommendations are active.", style = MaterialTheme.typography.bodySmall, color = AccentSuccess)
+                            }
+                        } else {
+                            recommendations.forEach { rec ->
+                                Row(
+                                    modifier = Modifier.padding(vertical = 3.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AccentWarning, modifier = Modifier.size(16.dp))
+                                    Text(rec, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Enable / Disable Vault
                 item(key = "vs_enable") {
                     GlassCard(

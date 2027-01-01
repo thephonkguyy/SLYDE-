@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoDelete
 import androidx.compose.material.icons.outlined.CleaningServices
@@ -208,11 +209,12 @@ fun SettingsScreen(
     onOpenNotificationHistory: () -> Unit = {},
     // Device Monitor
     onOpenDeviceMonitor: () -> Unit = {},
-    // App Manager, Clipboard, Converter, Automation
+    // App Manager, Clipboard, Converter, Automation, APK Editor
     onOpenAppManager: () -> Unit = {},
     onOpenClipboardManager: () -> Unit = {},
     onOpenFileConverter: () -> Unit = {},
     onOpenAutomationCenter: () -> Unit = {},
+    onOpenApkEditor: () -> Unit = {},
     // About SLYDE & Credits
     onOpenAbout: () -> Unit = {},
     // App Updates (GitHub Releases)
@@ -997,6 +999,14 @@ fun SettingsScreen(
                     showChevron = true,
                     onClick = onOpenAppManager,
                     testTag = "open_app_manager_button"
+                )
+                SettingsActionRow(
+                    icon = Icons.Outlined.Android,
+                    title = "APK Editor",
+                    subtitle = "Projects, installed apps, exported APKs & split bundles",
+                    showChevron = true,
+                    onClick = onOpenApkEditor,
+                    testTag = "open_apk_editor_setting"
                 )
             }
         }

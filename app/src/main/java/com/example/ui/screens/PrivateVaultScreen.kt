@@ -69,6 +69,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -132,6 +133,11 @@ fun PrivateVaultScreen(
     var isGridView by remember { mutableStateOf(true) }
     var showSortMenu by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    DisposableEffect(Unit) {
+        onDispose {
+            selectedIds = emptySet()
+        }
+    }
     var sheetEntry by remember { mutableStateOf<VaultEntryMetadata?>(null) }
     var infoEntry by remember { mutableStateOf<VaultEntryMetadata?>(null) }
     var confirmDeleteEntries by remember { mutableStateOf<List<VaultEntryMetadata>?>(null) }

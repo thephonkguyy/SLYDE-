@@ -107,6 +107,11 @@ fun ImagesScreen(
     var sortOption by remember(defaultSort) { mutableStateOf(defaultSort) }
     var showSortMenu by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    DisposableEffect(Unit) {
+        onDispose {
+            selectedIds = emptySet()
+        }
+    }
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
     val density = LocalDensity.current

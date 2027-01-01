@@ -4,63 +4,39 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.InstallMobile
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.VerifiedUser
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.installer.AppUpdateState
+import com.example.data.installer.FeatureStatus
 import com.example.data.installer.GithubReleaseInfo
 import com.example.data.installer.GithubReleaseParser
 import com.example.data.installer.GithubUpdateConfig
 import com.example.data.installer.InstalledAppIdentity
+import com.example.data.installer.SyldeFeatureEntry
+import com.example.data.installer.SyldeFeatureRegistry
 import com.example.data.installer.UpdateCheckMetadata
 import com.example.model.FileFormatUtils
 import com.example.ui.components.AmbientBackdrop
@@ -74,12 +50,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+enum class HubTab(val label: String, val icon: ImageVector) {
+    WHATS_NEW("What's New", Icons.Outlined.SystemUpdate),
+    NEW_FEATURES("New Features", Icons.Outlined.AutoAwesome),
+    ALL_FEATURES("All Features", Icons.Outlined.GridView)
+}
+
 private fun formatCheckTimestamp(millis: Long): String {
     if (millis <= 0L) return "Never checked"
     val fmt = SimpleDateFormat("MMM d, yyyy • HH:mm", Locale.getDefault())
     return fmt.format(Date(millis))
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppUpdatesScreen(
     installedIdentity: InstalledAppIdentity,
@@ -97,8 +80,13 @@ fun AppUpdatesScreen(
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
-    val listState = rememberLazyListState()
     val glass = LocalGlassTokens.current
+    var selectedTab by remember { mutableStateOf(HubTab.WHATS_NEW) }
+
+    // All Features search and category filtering
+    var featureSearchQuery by remember { mutableStateOf("") }
+    var selectedCategoryFilter by remember { mutableStateOf<String?>(null) }
+    var expandedFeatureId by remember { mutableStateOf<String?>(null) }
 
     fun openUrl(url: String) {
         if (!GithubUpdateConfig.isHttpsUrl(url)) return
@@ -124,13 +112,15 @@ fun AppUpdatesScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 640.dp)
-                    .align(Alignment.TopCenter)
+                    .widthIn(max = 680.dp)
+                    .align(Alignment.TopCenter),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Top App Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -146,13 +136,13 @@ fun AppUpdatesScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "App Updates",
+                            text = "Release & Features Hub",
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "GitHub Releases • ${GithubUpdateConfig.OWNER}/${GithubUpdateConfig.REPO}",
+                            text = "Installed v${installedIdentity.versionName} • GitHub Releases",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -161,147 +151,406 @@ fun AppUpdatesScreen(
                     }
                 }
 
-                LazyColumn(
-                    state = listState,
+                // Hub Tab Selector
+                Row(
                     modifier = Modifier
-                        .weight(1f)
                         .fillMaxWidth()
-                        .testTag("app_updates_list"),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .padding(horizontal = 16.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    item(key = "update_status_card") {
-                        UpdateStatusSummaryCard(
-                            installed = installedIdentity,
-                            state = updateState,
-                            metadata = metadata,
-                            onCheckForUpdates = onCheckForUpdates,
-                            onDownloadUpdate = onDownloadUpdate,
-                            onCancelDownload = onCancelDownload,
-                            onRetryDownload = onRetryDownload,
-                            onInstallUpdate = onInstallUpdate,
-                            onRequestInstallPermission = onRequestInstallPermission,
-                            onOpenReleaseUrl = ::openUrl
+                    HubTab.entries.forEach { tab ->
+                        val selected = selectedTab == tab
+                        FilterChip(
+                            selected = selected,
+                            onClick = { selectedTab = tab },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            label = { Text(tab.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                selectedLabelColor = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier.testTag("hub_tab_${tab.name.lowercase()}")
                         )
                     }
+                }
 
-                    val activeRelease = when (updateState) {
-                        is AppUpdateState.UpdateAvailable -> updateState.release
-                        is AppUpdateState.Downloading -> updateState.release
-                        is AppUpdateState.Verifying -> updateState.release
-                        is AppUpdateState.ReadyToInstall -> updateState.release
-                        is AppUpdateState.PermissionRequired -> updateState.release
-                        is AppUpdateState.Installing -> updateState.release
-                        is AppUpdateState.AwaitingUserConfirmation -> updateState.release
-                        is AppUpdateState.InstallCancelled -> updateState.release
-                        is AppUpdateState.InstallSucceeded -> updateState.release
-                        is AppUpdateState.Error -> updateState.retryRelease
-                        else -> null
-                    }
+                // Tab Content
+                when (selectedTab) {
+                    HubTab.WHATS_NEW -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .testTag("whats_new_list"),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            item(key = "update_status_card") {
+                                UpdateStatusSummaryCard(
+                                    installed = installedIdentity,
+                                    state = updateState,
+                                    metadata = metadata,
+                                    onCheckForUpdates = onCheckForUpdates,
+                                    onDownloadUpdate = onDownloadUpdate,
+                                    onCancelDownload = onCancelDownload,
+                                    onRetryDownload = onRetryDownload,
+                                    onInstallUpdate = onInstallUpdate,
+                                    onRequestInstallPermission = onRequestInstallPermission,
+                                    onOpenReleaseUrl = ::openUrl
+                                )
+                            }
 
-                    val notesText = activeRelease?.releaseNotes
-                        ?: (updateState as? AppUpdateState.UpToDate)?.releaseNotes
-                        ?: metadata.lastKnownReleaseNotes
-                    val notesVersion = activeRelease?.versionName
-                        ?: (updateState as? AppUpdateState.UpToDate)?.latestVersion
-                        ?: metadata.lastKnownVersionName
-                    val notesDate = activeRelease?.publishedAt
-                        ?: (updateState as? AppUpdateState.UpToDate)?.publishedAt
-                        ?: metadata.lastKnownPublishedAt
-                    val notesUrl = activeRelease?.htmlUrl
-                        ?: (updateState as? AppUpdateState.UpToDate)?.htmlUrl
-                        ?: GithubUpdateConfig.RELEASES_PAGE_URL
+                            val activeRelease = when (updateState) {
+                                is AppUpdateState.UpdateAvailable -> updateState.release
+                                is AppUpdateState.Downloading -> updateState.release
+                                is AppUpdateState.Verifying -> updateState.release
+                                is AppUpdateState.ReadyToInstall -> updateState.release
+                                is AppUpdateState.PermissionRequired -> updateState.release
+                                is AppUpdateState.Installing -> updateState.release
+                                is AppUpdateState.AwaitingUserConfirmation -> updateState.release
+                                is AppUpdateState.InstallCancelled -> updateState.release
+                                is AppUpdateState.InstallSucceeded -> updateState.release
+                                is AppUpdateState.Error -> updateState.retryRelease
+                                else -> null
+                            }
 
-                    if (!notesText.isNullOrBlank()) {
-                        item(key = "update_release_notes_card") {
-                            GlassCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("update_release_notes_card"),
-                                cornerRadius = 22.dp
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = if (notesVersion != null) "Release Notes • v$notesVersion" else "Release Notes",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        if (!notesDate.isNullOrBlank()) {
+                            val notesText = activeRelease?.releaseNotes
+                                ?: (updateState as? AppUpdateState.UpToDate)?.releaseNotes
+                                ?: metadata.lastKnownReleaseNotes
+                            val notesVersion = activeRelease?.versionName
+                                ?: (updateState as? AppUpdateState.UpToDate)?.latestVersion
+                                ?: metadata.lastKnownVersionName
+                            val notesDate = activeRelease?.publishedAt
+                                ?: (updateState as? AppUpdateState.UpToDate)?.publishedAt
+                                ?: metadata.lastKnownPublishedAt
+                            val notesUrl = activeRelease?.htmlUrl
+                                ?: (updateState as? AppUpdateState.UpToDate)?.htmlUrl
+                                ?: GithubUpdateConfig.RELEASES_PAGE_URL
+
+                            item(key = "whats_new_highlights_card") {
+                                GlassCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    cornerRadius = 22.dp
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                            ) {
+                                                Text(
+                                                    "NEW v1.2.0",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
                                             Text(
-                                                text = GithubReleaseParser.formatPublishedDate(notesDate),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                text = "Release Highlights",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold
                                             )
                                         }
+                                        Text(
+                                            text = "• Dedicated APK Editor Workspace with 5 inspection & project management tabs.\n• VLC-style interactive video timeline scrubbing & YouTube-style 2x press-and-hold playback gestures.\n• Intelligent Vault Security Center with offline security monitoring & smart recommendations.\n• Upgraded RGB storage visualization & color-coded category analytics.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
-                                    HorizontalDivider(color = glass.glassBorder)
-                                    Text(
-                                        text = notesText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    OutlinedButton(
-                                        onClick = { openUrl(notesUrl) },
-                                        shape = RoundedCornerShape(12.dp),
+                                }
+                            }
+
+                            if (!notesText.isNullOrBlank()) {
+                                item(key = "update_release_notes_card") {
+                                    GlassCard(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .testTag("open_github_release_button")
+                                            .testTag("update_release_notes_card"),
+                                        cornerRadius = 22.dp
                                     ) {
-                                        Text("View on GitHub")
-                                        Spacer(Modifier.width(6.dp))
-                                        Icon(
-                                            Icons.AutoMirrored.Rounded.OpenInNew,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = if (notesVersion != null) "Release Notes • v$notesVersion" else "Release Notes",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                if (!notesDate.isNullOrBlank()) {
+                                                    Text(
+                                                        text = GithubReleaseParser.formatPublishedDate(notesDate),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                            HorizontalDivider(color = glass.glassBorder)
+                                            Text(
+                                                text = notesText,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            OutlinedButton(
+                                                onClick = { openUrl(notesUrl) },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("open_github_release_button")
+                                            ) {
+                                                Text("View on GitHub")
+                                                Spacer(Modifier.width(6.dp))
+                                                Icon(
+                                                    Icons.AutoMirrored.Rounded.OpenInNew,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
 
-                    item(key = "update_security_card") {
-                        GlassCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = 22.dp
+                    HubTab.NEW_FEATURES -> {
+                        val newFeaturesList = remember { SyldeFeatureRegistry.features.filter { it.isNew || it.introducedVersion == "1.2.0" } }
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .testTag("new_features_list"),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.Security,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Text(
-                                        text = "Verified Offline-First Updates",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Text(
-                                    text = "Updates are downloaded exclusively over HTTPS from ${GithubUpdateConfig.OWNER}/${GithubUpdateConfig.REPO} and verified for SHA-256 checksum, package name, higher versionCode, release build status, and matching signing certificate before Android asks for confirmation.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "All local file browsing, playback, cleanup, and Vault tools stay 100% functional without internet.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
+                            items(newFeaturesList, key = { it.id }) { feat ->
+                                FeatureCardItem(
+                                    feature = feat,
+                                    isExpanded = expandedFeatureId == feat.id,
+                                    onToggleExpand = {
+                                        expandedFeatureId = if (expandedFeatureId == feat.id) null else feat.id
+                                    }
                                 )
                             }
                         }
                     }
+
+                    HubTab.ALL_FEATURES -> {
+                        val allFeatures = remember(featureSearchQuery, selectedCategoryFilter) {
+                            SyldeFeatureRegistry.features.filter { feat ->
+                                val matchesSearch = feat.name.contains(featureSearchQuery, ignoreCase = true) ||
+                                    feat.shortDescription.contains(featureSearchQuery, ignoreCase = true) ||
+                                    feat.category.contains(featureSearchQuery, ignoreCase = true)
+                                val matchesCategory = selectedCategoryFilter == null || feat.category == selectedCategoryFilter
+                                matchesSearch && matchesCategory
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = featureSearchQuery,
+                                onValueChange = { featureSearchQuery = it },
+                                placeholder = { Text("Search all features...") },
+                                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                                trailingIcon = {
+                                    if (featureSearchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { featureSearchQuery = "" }) {
+                                            Icon(Icons.Outlined.Clear, contentDescription = "Clear")
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("feature_search_input")
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = selectedCategoryFilter == null,
+                                    onClick = { selectedCategoryFilter = null },
+                                    label = { Text("All Categories") }
+                                )
+                                SyldeFeatureRegistry.categories.forEach { cat ->
+                                    FilterChip(
+                                        selected = selectedCategoryFilter == cat,
+                                        onClick = { selectedCategoryFilter = if (selectedCategoryFilter == cat) null else cat },
+                                        label = { Text(cat) }
+                                    )
+                                }
+                            }
+
+                            if (allFeatures.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .weight(1f),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("No matching features found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .testTag("all_features_list"),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    contentPadding = PaddingValues(bottom = 24.dp)
+                                ) {
+                                    items(allFeatures, key = { it.id }) { feat ->
+                                        FeatureCardItem(
+                                            feature = feat,
+                                            isExpanded = expandedFeatureId == feat.id,
+                                            onToggleExpand = {
+                                                expandedFeatureId = if (expandedFeatureId == feat.id) null else feat.id
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeatureCardItem(
+    feature: SyldeFeatureEntry,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit
+) {
+    GlassCard(
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleExpand),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = feature.icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = feature.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (feature.isNew) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primary
+                            ) {
+                                Text(
+                                    text = "NEW",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "${feature.category} • v${feature.introducedVersion}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Icon(
+                    imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (isExpanded) "Collapse" else "Expand",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Text(
+                text = feature.shortDescription,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            if (isExpanded) {
+                Spacer(Modifier.height(4.dp))
+                HorizontalDivider(color = LocalGlassTokens.current.glassBorder)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = feature.detailedDescription,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Status: ${feature.status.label}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (feature.status == FeatureStatus.AVAILABLE) AccentSuccess else AccentWarning
+                    )
+                    Text(
+                        text = "Latest v${feature.latestVersion}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -457,7 +706,6 @@ private fun UpdateStatusSummaryCard(
                 if (sizeBytes > 0L) FileFormatUtils.formatBytes(sizeBytes) else "—"
             )
             UpdateMetaRow("Last Checked", formatCheckTimestamp(lastCheckedMillis))
-            UpdateMetaRow("Package", installed.packageName)
 
             if (state is AppUpdateState.Downloading) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -507,35 +755,8 @@ private fun UpdateStatusSummaryCard(
                 }
             }
 
-            if (state is AppUpdateState.ReadyToInstall && state.verifiedSha256.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = AccentSuccess.copy(alpha = 0.12f),
-                    border = BorderStroke(0.75.dp, AccentSuccess.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Verified SHA-256 & Signing Certificate",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AccentSuccess
-                        )
-                        Text(
-                            text = "${state.verifiedSha256.take(16)}…${state.verifiedSha256.takeLast(12)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
             Spacer(Modifier.height(2.dp))
 
-            // Primary contextual actions
             when (state) {
                 is AppUpdateState.UpdateAvailable -> {
                     if (state.release.hasDownloadableApk) {

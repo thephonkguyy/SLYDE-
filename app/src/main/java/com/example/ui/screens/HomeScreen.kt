@@ -80,6 +80,7 @@ import com.example.ui.components.GlassCard
 import com.example.ui.components.PermissionBannerCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StorageRingGauge
+import com.example.ui.components.storageUsageColor
 import com.example.ui.components.slydeListItemMotion
 import com.example.ui.theme.CatApkColor
 import com.example.ui.theme.CatAudioColor
@@ -218,23 +219,6 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onBackground,
                         modifier = titleModifier.testTag("home_brand_title")
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier.padding(top = 2.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shield,
-                            contentDescription = "Offline mode",
-                            tint = StatusKeep,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = "Offline • Device-local only",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onRefresh, modifier = Modifier.testTag("home_refresh_button")) {
@@ -323,7 +307,7 @@ fun HomeScreen(
                             Text("Storage details", style = MaterialTheme.typography.titleMedium)
                             Text("Details →", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }
-                        HomeMetricLine("Used", FileFormatUtils.formatBytes(stats.usedBytes), MaterialTheme.colorScheme.primary)
+                        HomeMetricLine("Used", FileFormatUtils.formatBytes(stats.usedBytes), storageUsageColor(stats.usedFraction))
                         HomeMetricLine("Available", FileFormatUtils.formatBytes(stats.freeBytes), StatusKeep)
                         HomeMetricLine("Total", FileFormatUtils.formatBytes(stats.totalBytes), MaterialTheme.colorScheme.onSurfaceVariant)
                     }

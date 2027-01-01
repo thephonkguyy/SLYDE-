@@ -31,6 +31,7 @@ enum class VaultAuthMethod(val label: String, val description: String) {
 
 enum class VaultAutoLockTimeout(val label: String, val millis: Long) {
     IMMEDIATE("Immediate", 0L),
+    SECONDS_15("15 seconds", 15_000L),
     SECONDS_30("30 seconds", 30_000L),
     MINUTE_1("1 minute", 60_000L),
     MINUTES_5("5 minutes", 300_000L)

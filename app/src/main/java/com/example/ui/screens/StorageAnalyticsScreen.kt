@@ -73,6 +73,7 @@ import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.FileThumbnail
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.storageUsageColor
 import com.example.ui.components.slydeListItemMotion
 import com.example.ui.theme.AccentDanger
 import com.example.ui.theme.AccentSuccess
@@ -204,7 +205,7 @@ fun StorageAnalyticsScreen(
                                 horizontalArrangement = Arrangement.SpaceEvenly
                             ) {
                                 AnalyticsKeyStat("Total", FileFormatUtils.formatBytes(snapshot.totalDeviceBytes), MaterialTheme.colorScheme.onBackground)
-                                AnalyticsKeyStat("Used", FileFormatUtils.formatBytes(snapshot.usedDeviceBytes), MaterialTheme.colorScheme.primary)
+                                AnalyticsKeyStat("Used", FileFormatUtils.formatBytes(snapshot.usedDeviceBytes), storageUsageColor(snapshot.usedFraction))
                                 AnalyticsKeyStat("Free", FileFormatUtils.formatBytes(snapshot.freeDeviceBytes), AccentSuccess)
                             }
                         }

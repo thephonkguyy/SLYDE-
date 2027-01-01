@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -365,6 +366,17 @@ fun FileThumbnail(
     }
 }
 
+fun storageUsageColor(usedFraction: Float): Color {
+    val f = usedFraction.coerceIn(0f, 1f)
+    return when {
+        f >= 0.90f -> Color(0xFFDC2626) // Critical red
+        f >= 0.75f -> Color(0xFFEF4444) // High red
+        f >= 0.55f -> Color(0xFFF97316) // Moderate orange
+        f >= 0.40f -> Color(0xFFFBBF24) // Moderate yellow
+        else -> Color(0xFF10B981)      // Low green
+    }
+}
+
 @Composable
 fun StorageRingGauge(
     usedFraction: Float,
@@ -380,8 +392,15 @@ fun StorageRingGauge(
         label = "storageRing"
     )
     val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-    val primary = MaterialTheme.colorScheme.primary
-    val accent = if (usedFraction > 0.88f) AccentDanger else if (usedFraction > 0.72f) Color(0xFFFFB454) else primary
+    val f = usedFraction.coerceIn(0f, 1f)
+    val gradientColors = remember(f) {
+        when {
+            f >= 0.88f -> listOf(Color(0xFFF97316), Color(0xFFEF4444), Color(0xFFDC2626))
+            f >= 0.65f -> listOf(Color(0xFFFBBF24), Color(0xFFF97316), Color(0xFFEF4444))
+            f >= 0.35f -> listOf(Color(0xFF10B981), Color(0xFFFBBF24), Color(0xFFF97316))
+            else -> listOf(Color(0xFF34D399), Color(0xFF10B981))
+        }
+    }
 
     Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
@@ -400,7 +419,7 @@ fun StorageRingGauge(
             if (animatedFraction > 0.005f) {
                 drawArc(
                     brush = Brush.sweepGradient(
-                        listOf(primary, accent, primary)
+                        colors = gradientColors
                     ),
                     startAngle = 135f,
                     sweepAngle = 270f * animatedFraction,
@@ -912,6 +931,33 @@ fun BulkVaultLockProgressOverlay(
                     )
                 }
             }
+    }
+}
+
+@Composable
+fun SlydeLinearProgressIndicator(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.primary,
+    trackColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    height: Dp = 6.dp
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(RoundedCornerShape(999.dp))
+            .background(trackColor),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(clamped)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(999.dp))
+                .background(color)
+        )
     }
 }
 

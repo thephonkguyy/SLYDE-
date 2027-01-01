@@ -52,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -111,6 +112,11 @@ fun BinScreen(
     BackHandler(onBack = onBack)
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedPendingUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    DisposableEffect(Unit) {
+        onDispose {
+            selectedPendingUris = emptySet()
+        }
+    }
     var pendingDeleteConfirmItems by remember { mutableStateOf<List<FileItem>?>(null) }
     var showEmptyQueueDialog by remember { mutableStateOf(false) }
 

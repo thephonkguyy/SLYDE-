@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -92,8 +93,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.ensureActive
 import com.example.data.installer.ApkEditPlan
 import com.example.data.installer.ApkEditorEngine
 import com.example.data.installer.ApkEntryMeta
@@ -110,6 +113,7 @@ import com.example.ui.components.ApkManagementHeader
 import com.example.ui.components.ApkVirtualFolder
 import com.example.ui.components.CodeTextEditorDialog
 import com.example.ui.components.GlassCard
+import com.example.ui.components.SlydeLinearProgressIndicator
 import com.example.ui.theme.AccentSuccess
 import com.example.ui.theme.AccentWarning
 import com.example.ui.theme.LocalGlassTokens
@@ -120,6 +124,13 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
 import java.util.zip.ZipEntry
+
+enum class ApkPrepState {
+    PREPARING,
+    VALIDATING,
+    LOADING_EDITOR,
+    READY
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -152,6 +163,9 @@ fun ApkExplorerEditorScreen(
 
     var snapshot by remember(item.uri) { mutableStateOf<ApkInspectSnapshot?>(null) }
     var error by remember(item.uri) { mutableStateOf<String?>(null) }
+    var prepState by remember(item.uri) { mutableStateOf(ApkPrepState.PREPARING) }
+    var prepProgress by remember(item.uri) { mutableFloatStateOf(0.25f) }
+    var prepMessage by remember(item.uri) { mutableStateOf("Preparing APK working copy…") }
     val isXapkBundle = remember(item.name) { item.name.lowercase(Locale.ROOT).endsWith(".xapk") }
     var localEditMode by remember(item.uri) { mutableStateOf(initialEditMode) }
     val isEditMode = externalEditMode ?: localEditMode
@@ -165,6 +179,12 @@ fun ApkExplorerEditorScreen(
     var currentDir by remember(item.uri) { mutableStateOf("") }
     var selectedEntries by remember(item.uri) { mutableStateOf<Set<String>>(emptySet()) }
     var selectionMode by remember(item.uri) { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        onDispose {
+            selectedEntries = emptySet()
+            selectionMode = false
+        }
+    }
 
     var isRebuilding by remember(item.uri) { mutableStateOf(false) }
     var rebuildProgress by remember(item.uri) { mutableFloatStateOf(0f) }
@@ -297,12 +317,37 @@ fun ApkExplorerEditorScreen(
     LaunchedEffect(item.uri) {
         error = null
         snapshot = null
-        ApkEditorEngine.openForInspection(context, item.uri, item.name)
-            .onSuccess { snapshot = it }
-            .onFailure { err ->
-                Log.w("ApkExplorerEditor", "Failed inspecting APK ${item.name}", err)
-                error = err.message ?: "Unable to read APK package (file may be corrupted or inaccessible)."
+        prepState = ApkPrepState.PREPARING
+        prepProgress = 0.25f
+        prepMessage = "Preparing APK package…"
+
+        val job = launch(Dispatchers.IO) {
+            runCatching {
+                coroutineContext.ensureActive()
+                prepState = ApkPrepState.VALIDATING
+                prepProgress = 0.55f
+                prepMessage = "Validating package structure…"
+
+                val snap = ApkEditorEngine.openForInspection(context, item.uri, item.name)
+                    .getOrThrow()
+
+                coroutineContext.ensureActive()
+                prepState = ApkPrepState.LOADING_EDITOR
+                prepProgress = 0.90f
+                prepMessage = "Loading APK editor workspace…"
+
+                snap
+            }.onSuccess { snap ->
+                prepState = ApkPrepState.READY
+                prepProgress = 1.0f
+                snapshot = snap
+            }.onFailure { err ->
+                if (err !is kotlinx.coroutines.CancellationException) {
+                    Log.w("ApkExplorerEditor", "Failed inspecting APK ${item.name}", err)
+                    error = err.message ?: "Unable to read APK package (file may be corrupted or inaccessible)."
+                }
             }
+        }
     }
 
     DisposableEffect(snapshot) {
@@ -838,10 +883,60 @@ fun ApkExplorerEditorScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(20.dp),
+                                        .padding(32.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.WarningAmber,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(40.dp)
+                                        )
+                                        Text(
+                                            text = error.orEmpty(),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.error,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    error = null
+                                                    scope.launch {
+                                                        prepState = ApkPrepState.PREPARING
+                                                        prepProgress = 0.25f
+                                                        prepMessage = "Preparing APK package…"
+                                                        ApkEditorEngine.openForInspection(context, item.uri, item.name)
+                                                            .onSuccess { snap ->
+                                                                prepState = ApkPrepState.READY
+                                                                prepProgress = 1.0f
+                                                                snapshot = snap
+                                                            }
+                                                            .onFailure { err ->
+                                                                error = err.message ?: "Unable to read APK package."
+                                                            }
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.testTag("retry_apk_prep_button")
+                                            ) {
+                                                Text("Retry")
+                                            }
+                                            Button(
+                                                onClick = onBack,
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.testTag("cancel_apk_prep_button")
+                                            ) {
+                                                Text("Cancel")
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -853,7 +948,37 @@ fun ApkExplorerEditorScreen(
                                         .padding(32.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    CircularProgressIndicator()
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(48.dp)
+                                        )
+                                        Text(
+                                            text = prepMessage,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        SlydeLinearProgressIndicator(
+                                            progress = prepProgress,
+                                            modifier = Modifier.width(220.dp)
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        OutlinedButton(
+                                            onClick = {
+                                                snapshot?.let { if (it.isTemporarySourceCopy) runCatching { it.stagedSourceFile.delete() } }
+                                                onBack()
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.testTag("cancel_apk_prep_button")
+                                        ) {
+                                            Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Cancel Preparation")
+                                        }
+                                    }
                                 }
                             }
                         }

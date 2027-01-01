@@ -51,4 +51,5 @@ object Routes {
     const val AUTOMATION_CENTER = "automation_center"
     const val ABOUT = "about"
     const val APP_UPDATES = "app_updates"
+    const val APK_EDITOR = "apk_editor"
 }

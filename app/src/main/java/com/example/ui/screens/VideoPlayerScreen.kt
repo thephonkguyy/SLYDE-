@@ -309,6 +309,14 @@ fun VideoPlayerScreen(
     var showAudioTrackDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
 
+    var is2xTemporaryActive by remember { mutableStateOf(false) }
+    var is2xLockedActive by remember { mutableStateOf(false) }
+    var speedBefore2x by remember { mutableFloatStateOf(1.0f) }
+    var isDraggingTimeline by remember { mutableStateOf(false) }
+    var dragPreviewPositionMs by remember { mutableLongStateOf(0L) }
+
+
+
     var gestureHudLabel by remember { mutableStateOf<String?>(null) }
     var gestureHudFraction by remember { mutableFloatStateOf(0f) }
     var gestureIsBrightness by remember { mutableStateOf(true) }
@@ -620,6 +628,37 @@ fun VideoPlayerScreen(
                     }
             }
         }
+    }
+
+    fun activate2x() {
+        if (!is2xLockedActive && !is2xTemporaryActive) {
+            speedBefore2x = playbackSpeed
+        }
+        playbackSpeed = 2.0f
+        exoPlayer.playbackParameters = PlaybackParameters(2.0f)
+        is2xTemporaryActive = true
+    }
+
+    fun lock2x() {
+        is2xLockedActive = true
+        is2xTemporaryActive = false
+        playbackSpeed = 2.0f
+        exoPlayer.playbackParameters = PlaybackParameters(2.0f)
+    }
+
+    fun release2x() {
+        if (is2xTemporaryActive && !is2xLockedActive) {
+            is2xTemporaryActive = false
+            playbackSpeed = speedBefore2x
+            exoPlayer.playbackParameters = PlaybackParameters(speedBefore2x)
+        }
+    }
+
+    fun unlock2x() {
+        is2xLockedActive = false
+        is2xTemporaryActive = false
+        playbackSpeed = speedBefore2x
+        exoPlayer.playbackParameters = PlaybackParameters(speedBefore2x)
     }
 
     // Lifecycle & PiP awareness
@@ -1015,7 +1054,103 @@ fun VideoPlayerScreen(
                         }
                     }
                 }
+                .pointerInput(settings.videoGestureControls, isInPipMode, is2xLockedActive) {
+                    if (isInPipMode) return@pointerInput
+                    val touchSlop = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startTime = System.currentTimeMillis()
+                        val startY = down.position.y
+                        val startX = down.position.x
+                        var isDownActive = true
+                        var triggeredHold = false
+                        var draggedDown = false
+                        var draggedUp = false
+                        val isLocked = is2xLockedActive
+
+                        try {
+                            while (isDownActive) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) {
+                                    isDownActive = false
+                                    break
+                                }
+                                if (videoZoomScale > 1.01f || isGestureDragging) {
+                                    isDownActive = false
+                                    break
+                                }
+
+                                val currentY = change.position.y
+                                val currentX = change.position.x
+                                val dy = currentY - startY
+                                val dx = currentX - startX
+                                val duration = System.currentTimeMillis() - startTime
+
+                                // If locked and swiping upward (> 35px up), unlock
+                                if (isLocked && dy < -35f && abs(dy) > abs(dx) * 1.2f) {
+                                    draggedUp = true
+                                    break
+                                }
+
+                                // If not locked, hold for e.g. 240ms without movement -> temporary 2x
+                                if (!isLocked && !triggeredHold && duration >= 240L && abs(dx) < touchSlop * 2 && abs(dy) < touchSlop * 2) {
+                                    triggeredHold = true
+                                    activate2x()
+                                }
+
+                                // If temporary 2x active, slide down (> 35px down) -> lock 2x
+                                if (triggeredHold && dy > 35f && abs(dy) > abs(dx) * 1.2f) {
+                                    draggedDown = true
+                                    lock2x()
+                                    break
+                                }
+                            }
+                        } finally {
+                            if (isLocked && draggedUp) {
+                                unlock2x()
+                            } else if (!is2xLockedActive) {
+                                release2x()
+                            }
+                        }
+                    }
+                }
         )
+
+        // 2x Playback Indicator Pill
+        AnimatedVisibility(
+            visible = (is2xTemporaryActive || is2xLockedActive) && !isInPipMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 56.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color.Black.copy(alpha = 0.78f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Outlined.Speed,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (is2xLockedActive) "2.0x Speed (Locked • Swipe Up to Exit)" else "2.0x Speed (Hold • Swipe Down to Lock)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
+        }
 
         // External Synced Subtitle Overlay
         if (activeExternalSubtitle != null && errorMessage == null) {
@@ -1443,12 +1578,17 @@ fun VideoPlayerScreen(
                         .padding(horizontal = 14.dp, vertical = 14.dp)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        val currentDisplayPos = if (isDraggingTimeline) dragPreviewPositionMs else positionMs
                         Slider(
-                            value = (positionMs.toFloat() / durationMs.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f),
+                            value = (currentDisplayPos.toFloat() / durationMs.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f),
                             onValueChange = { frac ->
-                                val target = (frac * durationMs).toLong()
-                                positionMs = target
-                                exoPlayer.seekTo(target)
+                                isDraggingTimeline = true
+                                dragPreviewPositionMs = (frac * durationMs).toLong()
+                            },
+                            onValueChangeFinished = {
+                                isDraggingTimeline = false
+                                exoPlayer.seekTo(dragPreviewPositionMs)
+                                positionMs = dragPreviewPositionMs
                             },
                             colors = SliderDefaults.colors(
                                 thumbColor = MaterialTheme.colorScheme.primary,
@@ -1462,7 +1602,7 @@ fun VideoPlayerScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(FileFormatUtils.formatDuration(positionMs), style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            Text(FileFormatUtils.formatDuration(currentDisplayPos), style = MaterialTheme.typography.labelSmall, color = Color.White)
                             Text(FileFormatUtils.formatDuration(durationMs), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.70f))
                         }
                         Spacer(modifier = Modifier.height(4.dp))
@@ -1474,7 +1614,12 @@ fun VideoPlayerScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             val speedLabel = if (playbackSpeed % 1f == 0f) "${playbackSpeed.toInt()}.0x" else "${playbackSpeed}x"
-                            PlayerPillAction(Icons.Outlined.Speed, speedLabel, liquidGlassEnabled = liquidGlassEnabled, testTag = "video_speed_button") { showSpeedDialog = true }
+                            PlayerPillAction(Icons.Outlined.Speed, speedLabel, liquidGlassEnabled = liquidGlassEnabled, testTag = "video_speed_button") {
+                                if (is2xLockedActive) {
+                                    unlock2x()
+                                }
+                                showSpeedDialog = true
+                            }
                             PlayerPillAction(
                                 icon = when (replayMode) {
                                     VideoReplayMode.PLAY_ONCE -> Icons.Rounded.PlayArrow
@@ -1622,6 +1767,8 @@ fun VideoPlayerScreen(
                                 .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
+                                    is2xLockedActive = false
+                                    is2xTemporaryActive = false
                                     playbackSpeed = speed
                                     exoPlayer.playbackParameters = PlaybackParameters(speed)
                                     showSpeedDialog = false

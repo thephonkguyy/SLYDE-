@@ -55,16 +55,16 @@ val AccentDangerDark = Color(0xFFD93848)
 val AccentWarning = StatusWarning
 val AccentSuccess = StatusSuccess
 
-// Muted Editorial Chart & Category Palette
-val CatImageColor = IceBlue              // #55C8FF
-val CatVideoColor = ElectricViolet       // #8875FF
-val CatAudioColor = Color(0xFFC4B5FD)    // Soft lavender
-val CatDocumentColor = Color(0xFF7DA6D9) // Muted sapphire
-val CatArchiveColor = Color(0xFFC7B299)  // Brushed champagne titanium
-val CatCodeColor = StatusSuccess         // #35D6A0
-val CatApkColor = Color(0xFFB5A499)      // Warm titanium
-val CatFolderColor = TitaniumSilver      // #C5CBD2
-val CatOtherColor = Color(0xFF8892A0)    // Steel gray
+// Storage Category RGB Palette
+val CatImageColor = Color(0xFF06B6D4)    // Cyan / Blue
+val CatVideoColor = Color(0xFF8B5CF6)    // Purple
+val CatAudioColor = Color(0xFF10B981)    // Green
+val CatDocumentColor = Color(0xFFF97316) // Orange
+val CatArchiveColor = Color(0xFFEC4899)  // Pink
+val CatCodeColor = Color(0xFF0284C7)     // Blue / Cyan
+val CatApkColor = Color(0xFFEF4444)      // Red (Applications)
+val CatFolderColor = Color(0xFF6B7280)   // Neutral gray
+val CatOtherColor = Color(0xFF9CA3AF)    // Neutral gray
 
 // Text hierarchy (Dark / Obsidian)
 val ObsidianTextPrimary = Color(0xFFF3F5F8)
