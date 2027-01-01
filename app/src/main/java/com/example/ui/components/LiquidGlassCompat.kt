@@ -110,15 +110,20 @@ private object RuntimeShaderProbeApi33 {
             float wave = exp(-0.5) * smoothstep(0.0, 1.0, 0.5 + 0.5 * sin(theta));
             float spec = pow(max(ndl, 0.0001), 3.0) * wave;
             float2 coord = clamp(fragCoord, float2(0.5), max(safeSize - float2(0.5), float2(0.5)));
-            half4 sample = content.eval(coord);
-            float3 rgb = mix(float3(float(sample.r), float(sample.g), float(sample.b)), accentColor, spec * 0.01);
+            half4 bgTexel = content.eval(coord);
+            float3 rgb = mix(float3(float(bgTexel.r), float(bgTexel.g), float(bgTexel.b)), accentColor, spec * 0.01);
             return half4(half3(clamp(rgb, float3(0.0), float3(1.0))), half(1.0));
         }
     """
 
+    @Volatile
+    var lastProbeError: String? = null
+        private set
+
     fun isAvailable(testCompile: Boolean): Boolean {
         return runCatching {
             if (!testCompile) {
+                lastProbeError = null
                 true
             } else {
                 val blur = RenderEffect.createBlurEffect(2f, 2f, Shader.TileMode.CLAMP)
@@ -127,9 +132,12 @@ private object RuntimeShaderProbeApi33 {
                 shader.setFloatUniform("accentColor", 0.34f, 0.80f, 0.95f)
                 val lensEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
                 val chained = RenderEffect.createChainEffect(lensEffect, blur)
-                chained != null
+                val ok = chained != null
+                lastProbeError = if (ok) null else "RenderEffect.createChainEffect returned null"
+                ok
             }
         }.onFailure { err ->
+            lastProbeError = "${err.javaClass.simpleName}: ${err.message.orEmpty()}"
             Log.w(LIQUID_GLASS_LOG_TAG, "AGSL RuntimeShader probe failed on API ${Build.VERSION.SDK_INT}", err)
         }.getOrDefault(false)
     }
@@ -150,6 +158,15 @@ object LiquidGlassCapabilities {
 
     @Volatile
     private var loggedSelectionSummary: String? = null
+
+    /** Returns the most recent AGSL probe failure message, if any. */
+    fun lastAgslProbeError(): String? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            RuntimeShaderProbeApi33.lastProbeError
+        } else {
+            null
+        }
+    }
 
     /**
      * Quick check used by root backdrop recording (API 31+ RenderEffect blur only).
@@ -179,7 +196,7 @@ object LiquidGlassCapabilities {
      * Returns true whenever the device can record a live hardware `GraphicsLayer` backdrop for
      * Liquid Glass:
      *  - API 33+: AGSL RuntimeShader
-     *  - API 31–32: RenderEffect Blur
+     *  - API 31–32: RenderEffect Blur + BitmapMesh optical refraction
      *  - API 29–30 (Android 10–11): Cropped live backdrop + Gaussian blur + `drawBitmapMesh` optics
      */
     fun supportsLiveBackdropCapture(
@@ -232,7 +249,10 @@ object LiquidGlassCapabilities {
         gpuInfo: LiquidGlassGpuInfo? = LiquidGlassGpuProbe.currentInfo(),
         retryIfPreviouslyFailed: Boolean = false
     ): LiquidGlassCapabilityProfile {
-        val hwOk = isHardwareAccelerated && (gpuInfo?.isSoftwareRenderer != true)
+        // On API 31+, Skia/HWUI executes RenderEffect & AGSL independently of raw EGL pbuffer probes,
+        // so only force software-GL downgrade when running older APIs (<=30) without HWUI RenderEffect.
+        val isSoftwareGlOnLegacy = gpuInfo?.isSoftwareRenderer == true && sdkInt < Build.VERSION_CODES.S
+        val hwOk = isHardwareAccelerated && !isSoftwareGlOnLegacy
         val blurOk = if (hwOk && sdkInt >= Build.VERSION_CODES.S) {
             blurOverride ?: supportsLiveBackdropBlur(sdkInt, retryIfPreviouslyFailed)
         } else {
@@ -255,13 +275,13 @@ object LiquidGlassCapabilities {
             bitmapOpticsAvailable = bitmapOpticsOk
         )
         val reason = when (tier) {
-            LiquidGlassRenderTier.AGSL_SHADER -> "API $sdkInt + HW accel + RenderEffect + AGSL verified"
+            LiquidGlassRenderTier.AGSL_SHADER -> "Tier 1: API $sdkInt + HW accel + RenderEffect + AGSL verified"
             LiquidGlassRenderTier.RENDER_EFFECT_BLUR -> if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
-                "API $sdkInt AGSL unavailable/failed; RenderEffect blur active"
+                "Tier 2: API $sdkInt AGSL unavailable/failed; RenderEffect + BitmapMesh optical refraction active"
             } else {
-                "API $sdkInt RenderEffect blur + optical zoom active"
+                "Tier 2: API $sdkInt RenderEffect + BitmapMesh optical refraction active"
             }
-            LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP -> "API $sdkInt live cropped backdrop + blur + drawBitmapMesh refraction active"
+            LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP -> "Tier 3: API $sdkInt live cropped backdrop + blur + drawBitmapMesh refraction active"
             LiquidGlassRenderTier.CANVAS_OPTICAL -> when {
                 !isHardwareAccelerated -> "Software canvas; luminous Canvas optical glass active"
                 gpuInfo?.isSoftwareRenderer == true -> "Software GL (${gpuInfo.renderer}); luminous Canvas optical glass active"
@@ -436,66 +456,66 @@ internal fun DrawScope.drawLiquidGlassPerimeterFallback(
         cornerRadius = corner
     )
 
-    // 4. Delicate curved Fresnel rim + spectral chromatic dispersion (cyan-left / warm-right)
+    // 4. Single continuous luminous Fresnel rim + subtle chromatic corner whisper (no stacked mismatched borders)
     if (w > innerInsetPx * 4f && h > innerInsetPx * 4f) {
-        val rimSize = Size(w - innerInsetPx * 2f, h - innerInsetPx * 2f)
-        val rimCorner = CornerRadius(
-            (effectiveCorner - innerInsetPx).coerceAtLeast(1f),
-            (effectiveCorner - innerInsetPx).coerceAtLeast(1f)
+        val outerInset = innerInsetPx * 0.55f
+        val outerSize = Size(
+            (w - outerInset * 2f).coerceAtLeast(1f),
+            (h - outerInset * 2f).coerceAtLeast(1f)
         )
-        // Outer luminous glass lip
+        val outerCorner = CornerRadius(
+            (effectiveCorner - outerInset).coerceAtLeast(1f),
+            (effectiveCorner - outerInset).coerceAtLeast(1f)
+        )
+        // Outer luminous continuous glass edge
         drawRoundRect(
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = if (isDark) 0.36f else 0.68f),
-                    Color.White.copy(alpha = if (isDark) 0.10f else 0.20f),
+                    Color.White.copy(alpha = if (isDark) 0.34f else 0.64f),
+                    Color.White.copy(alpha = if (isDark) 0.12f else 0.22f),
                     Color.White.copy(alpha = if (isDark) 0.22f else 0.42f)
                 )
             ),
-            topLeft = Offset(innerInsetPx * 0.5f, innerInsetPx * 0.5f),
-            size = Size(w - innerInsetPx, h - innerInsetPx),
-            cornerRadius = CornerRadius(
-                (effectiveCorner - innerInsetPx * 0.5f).coerceAtLeast(1f),
-                (effectiveCorner - innerInsetPx * 0.5f).coerceAtLeast(1f)
-            ),
-            style = Stroke(width = rimStrokePx * 0.85f)
+            topLeft = Offset(outerInset, outerInset),
+            size = outerSize,
+            cornerRadius = outerCorner,
+            style = Stroke(width = rimStrokePx * 0.68f)
         )
-        // Inner spectral refraction edge (visible prism whisper along curved corners)
+        // Delicate diagonal spectral edge whisper overlaid on the same inset (zero offset double-border)
         drawRoundRect(
             brush = Brush.linearGradient(
                 colors = listOf(
-                    Color(0xFF7CE2FF).copy(alpha = if (isDark) 0.32f else 0.38f),
+                    Color(0xFF7CE2FF).copy(alpha = if (isDark) 0.22f else 0.28f),
                     Color.Transparent,
-                    Color(0xFFFFD6B0).copy(alpha = if (isDark) 0.18f else 0.22f),
-                    Color(0xFF70D6FF).copy(alpha = if (isDark) 0.28f else 0.34f)
+                    Color.Transparent,
+                    Color(0xFFFFD6B0).copy(alpha = if (isDark) 0.12f else 0.16f),
+                    Color(0xFF70D6FF).copy(alpha = if (isDark) 0.20f else 0.26f)
                 ),
                 start = Offset.Zero,
                 end = Offset(w, h)
             ),
-            topLeft = Offset(innerInsetPx * 1.15f, innerInsetPx * 1.15f),
-            size = Size(
-                (w - innerInsetPx * 2.3f).coerceAtLeast(1f),
-                (h - innerInsetPx * 2.3f).coerceAtLeast(1f)
-            ),
-            cornerRadius = rimCorner,
-            style = Stroke(width = rimStrokePx * 0.78f)
+            topLeft = Offset(outerInset, outerInset),
+            size = outerSize,
+            cornerRadius = outerCorner,
+            style = Stroke(width = rimStrokePx * 0.68f)
         )
-        // Corner Fresnel specular glint mirroring curved liquid surface tension
+        // True circular corner Fresnel specular glint matching the panel's exact corner radius
+        val glintDiameter = ((effectiveCorner - outerInset) * 2f).coerceAtLeast(2f)
         drawArc(
             brush = Brush.linearGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = if (isDark) 0.42f else 0.72f),
+                    Color.White.copy(alpha = if (isDark) 0.38f else 0.68f),
                     Color.Transparent
                 ),
-                start = Offset.Zero,
-                end = Offset(effectiveCorner * 1.6f, h * 0.7f)
+                start = Offset(outerInset, outerInset),
+                end = Offset(outerInset + glintDiameter * 0.85f, outerInset + glintDiameter * 0.70f)
             ),
-            startAngle = 190f,
-            sweepAngle = 72f,
+            startAngle = 188f,
+            sweepAngle = 76f,
             useCenter = false,
-            topLeft = Offset(innerInsetPx, innerInsetPx),
-            size = Size(effectiveCorner * 2f - innerInsetPx * 2f, h - innerInsetPx * 2f),
-            style = Stroke(width = rimStrokePx * 0.95f, cap = StrokeCap.Round)
+            topLeft = Offset(outerInset, outerInset),
+            size = Size(glintDiameter, glintDiameter),
+            style = Stroke(width = rimStrokePx * 0.75f, cap = StrokeCap.Round)
         )
     }
 

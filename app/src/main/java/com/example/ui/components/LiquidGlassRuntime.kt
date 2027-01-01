@@ -210,6 +210,8 @@ data class LiquidGlassDiagnosticSnapshot(
     val backdropStatus: GlassBackdropStatus = GlassBackdropStatus.IDLE,
     val backdropSizePx: String = "None",
     val activeRenderTier: LiquidGlassRenderTier = LiquidGlassRenderTier.CANVAS_OPTICAL,
+    val activeTierLabel: String = "Tier 3 — Optical Canvas",
+    val refractionStatus: String = "Inactive",
     val activeGlassLevel: LiquidGlassLevel = LiquidGlassLevel.FLAT,
     val fallbackReason: String = "Waiting for runtime initialization",
     val lastRuntimeError: String? = null,
@@ -244,7 +246,9 @@ data class LiquidGlassDiagnosticSnapshot(
         agslWarmupDurationMs?.let { sb.appendLine("Warm-up Duration: ${it} ms") }
         agslError?.let { sb.appendLine("AGSL Error: $it") }
         sb.appendLine("Backdrop Sampling: ${backdropStatus.label} ($backdropSizePx)")
+        sb.appendLine("Refraction Status: $refractionStatus")
         sb.appendLine("Active Glass Level: ${activeGlassLevel.label}")
+        sb.appendLine("Active Rendering Tier: $activeTierLabel")
         sb.appendLine("Active Engine Tier: ${activeRenderTier.name}")
         sb.appendLine("Fallback Reason: $fallbackReason")
         lastRuntimeError?.let { sb.appendLine("Last Runtime Error: $it") }
@@ -270,6 +274,59 @@ data class LiquidGlassDiagnosticSnapshot(
 }
 
 /**
+ * Pure helper mapping the active engine tier to its human-readable architecture tier name.
+ */
+fun resolveLiquidGlassTierLabel(
+    effectiveTier: LiquidGlassRenderTier,
+    hasRefractionMesh: Boolean = false
+): String {
+    return when (effectiveTier) {
+        LiquidGlassRenderTier.AGSL_SHADER -> "Tier 1 — AGSL GPU Shader"
+        LiquidGlassRenderTier.RENDER_EFFECT_BLUR -> if (hasRefractionMesh) {
+            "Tier 2 — RenderEffect + BitmapMesh"
+        } else {
+            "Tier 2 — RenderEffect Hybrid"
+        }
+        LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP -> "Tier 3 — BitmapMesh Optical"
+        LiquidGlassRenderTier.CANVAS_OPTICAL -> "Tier 3 — Canvas Optical Fallback"
+    }
+}
+
+/**
+ * Pure helper describing the real active optical refraction pipeline for diagnostics.
+ */
+fun resolveRefractionStatus(
+    liquidGlassEnabled: Boolean,
+    effectiveTier: LiquidGlassRenderTier,
+    hasLiveBackdropSample: Boolean,
+    hasRefractionMesh: Boolean = false,
+    hardwareAccelerated: Boolean = true
+): String {
+    if (!liquidGlassEnabled) return "Inactive (Liquid Glass OFF)"
+    if (!hardwareAccelerated) return "Inactive (Software Canvas)"
+    return when (effectiveTier) {
+        LiquidGlassRenderTier.AGSL_SHADER -> if (hasLiveBackdropSample) {
+            "Active (AGSL per-pixel refraction)"
+        } else {
+            "Initializing (waiting for first backdrop frame)"
+        }
+        LiquidGlassRenderTier.RENDER_EFFECT_BLUR -> if (hasRefractionMesh) {
+            "Active (RenderEffect + BitmapMesh refraction)"
+        } else if (hasLiveBackdropSample) {
+            "Initializing BitmapMesh (live optical zoom active)"
+        } else {
+            "Initializing (waiting for first backdrop frame)"
+        }
+        LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP -> if (hasLiveBackdropSample || hasRefractionMesh) {
+            "Active (BitmapMesh curved meniscus refraction)"
+        } else {
+            "Initializing (awaiting first strip capture)"
+        }
+        LiquidGlassRenderTier.CANVAS_OPTICAL -> "Canvas meniscus optics (no live backdrop)"
+    }
+}
+
+/**
  * Pure resolver converting settings, hardware capabilities, shader state, backdrop state,
  * and accessibility restrictions into the honest [LiquidGlassLevel] and fallback reason.
  */
@@ -280,7 +337,8 @@ fun resolveLiquidGlassLevel(
     accessibility: GlassAccessibilityState,
     hardwareAccelerated: Boolean,
     agslError: String? = null,
-    bitmapCaptureFailed: Boolean = false
+    bitmapCaptureFailed: Boolean = false,
+    hasRefractionMesh: Boolean = false
 ): Pair<LiquidGlassLevel, String> {
     if (!liquidGlassEnabled) {
         return LiquidGlassLevel.FLAT to "Liquid Glass toggle is OFF"
@@ -294,31 +352,42 @@ fun resolveLiquidGlassLevel(
     return when (effectiveTier) {
         LiquidGlassRenderTier.AGSL_SHADER -> {
             if (hasLiveBackdropSample) {
-                LiquidGlassLevel.LIQUID to "None — full AGSL refractive Liquid Glass active"
+                LiquidGlassLevel.LIQUID to "None — Tier 1 AGSL refractive Liquid Glass active"
             } else {
-                LiquidGlassLevel.FROSTED to "AGSL shader ready, waiting for first live backdrop frame"
+                LiquidGlassLevel.LIQUID to "Tier 1 AGSL shader ready, capturing first live backdrop frame"
             }
         }
         LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP -> {
-            if (hasLiveBackdropSample) {
-                LiquidGlassLevel.LIQUID to "Using Android <=11 cropped live backdrop + blur + drawBitmapMesh refraction"
+            if (hasLiveBackdropSample || hasRefractionMesh) {
+                LiquidGlassLevel.LIQUID to "Tier 3 cropped live backdrop + blur + rounded-pill drawBitmapMesh refraction active"
             } else {
-                LiquidGlassLevel.FROSTED to "Android <=11 backdrop optics initialized, awaiting first strip sample"
+                LiquidGlassLevel.LIQUID to "Tier 3 backdrop optics initialized, capturing first strip sample"
             }
         }
         LiquidGlassRenderTier.RENDER_EFFECT_BLUR -> {
             val reason = when {
-                !agslError.isNullOrBlank() -> "AGSL RuntimeShader failed ($agslError); RenderEffect blur active (no shader refraction)"
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> "AGSL RuntimeShader unavailable on GPU; RenderEffect blur active (no shader refraction)"
-                else -> "Android API ${Build.VERSION.SDK_INT} lacks AGSL RuntimeShader; RenderEffect blur + optical zoom active"
+                hasRefractionMesh && !agslError.isNullOrBlank() ->
+                    "AGSL failed ($agslError); Tier 2 RenderEffect + BitmapMesh refraction active"
+                hasRefractionMesh && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                    "AGSL unavailable on GPU; Tier 2 RenderEffect + BitmapMesh refraction active"
+                hasRefractionMesh ->
+                    "Android API ${Build.VERSION.SDK_INT} lacks AGSL; Tier 2 RenderEffect + BitmapMesh refraction active"
+                !agslError.isNullOrBlank() ->
+                    "AGSL failed ($agslError); Tier 2 RenderEffect + optical zoom initializing BitmapMesh"
+                else ->
+                    "Android API ${Build.VERSION.SDK_INT} lacks AGSL; Tier 2 RenderEffect + optical zoom initializing BitmapMesh"
             }
-            LiquidGlassLevel.FROSTED to reason
+            if (hasRefractionMesh) {
+                LiquidGlassLevel.LIQUID to reason
+            } else {
+                LiquidGlassLevel.FROSTED to reason
+            }
         }
         LiquidGlassRenderTier.CANVAS_OPTICAL -> {
             val reason = when {
-                bitmapCaptureFailed -> "Live backdrop strip capture failed repeatedly; luminous Canvas optical glass active"
-                !hasLiveBackdropSample -> "No live backdrop layer available; luminous Canvas optical glass active"
-                else -> "GPU/API lacks live backdrop refraction; luminous Canvas optical glass active"
+                bitmapCaptureFailed -> "Live backdrop capture retrying automatically; optical meniscus Canvas active"
+                !hasLiveBackdropSample -> "No live backdrop layer available; optical meniscus Canvas active"
+                else -> "GPU/API lacks live backdrop refraction; optical meniscus Canvas active"
             }
             LiquidGlassLevel.FROSTED to reason
         }
@@ -359,7 +428,8 @@ object LiquidGlassDiagnostics {
                 gpuRenderer = info.renderer,
                 graphicsApi = apiLabel,
                 isSoftwareGpu = info.isSoftwareRenderer,
-                glesShaderSupported = info.shaderCompileSupported
+                glesShaderSupported = info.shaderCompileSupported,
+                lastRuntimeError = info.shaderError ?: info.probeError ?: it.lastRuntimeError
             )
         }
     }
@@ -375,7 +445,7 @@ object LiquidGlassDiagnostics {
                 agslShaderStatus = status,
                 renderEffectSupported = renderEffectSupported ?: it.renderEffectSupported,
                 agslWarmupDurationMs = durationMs ?: it.agslWarmupDurationMs,
-                agslError = error ?: it.agslError
+                agslError = if (status == GlassShaderStatus.COMPILED_AND_VALIDATED) null else (error ?: it.agslError)
             )
         }
     }
@@ -408,7 +478,8 @@ object LiquidGlassDiagnostics {
         hardwareAccelerated: Boolean,
         effectiveTier: LiquidGlassRenderTier,
         hasLiveBackdropSample: Boolean,
-        bitmapCaptureFailed: Boolean = false
+        bitmapCaptureFailed: Boolean = false,
+        hasRefractionMesh: Boolean = false
     ) {
         _state.update { cur ->
             val (level, reason) = resolveLiquidGlassLevel(
@@ -418,7 +489,8 @@ object LiquidGlassDiagnostics {
                 accessibility = cur.accessibility,
                 hardwareAccelerated = hardwareAccelerated,
                 agslError = cur.agslError,
-                bitmapCaptureFailed = bitmapCaptureFailed
+                bitmapCaptureFailed = bitmapCaptureFailed,
+                hasRefractionMesh = hasRefractionMesh
             )
             cur.copy(
                 liquidGlassEnabled = liquidGlassEnabled,
@@ -426,6 +498,14 @@ object LiquidGlassDiagnostics {
                 themeMode = themeMode,
                 hardwareAccelerated = hardwareAccelerated,
                 activeRenderTier = effectiveTier,
+                activeTierLabel = resolveLiquidGlassTierLabel(effectiveTier, hasRefractionMesh),
+                refractionStatus = resolveRefractionStatus(
+                    liquidGlassEnabled = liquidGlassEnabled,
+                    effectiveTier = effectiveTier,
+                    hasLiveBackdropSample = hasLiveBackdropSample,
+                    hasRefractionMesh = hasRefractionMesh,
+                    hardwareAccelerated = hardwareAccelerated
+                ),
                 activeGlassLevel = level,
                 fallbackReason = reason
             )
@@ -520,14 +600,12 @@ object LiquidGlassWarmup {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                     shaderStatus = GlassShaderStatus.UNSUPPORTED_API
                     shaderErr = null
-                } else if (!blurOk || gpuInfo.isSoftwareRenderer) {
+                } else if (!blurOk) {
                     shaderStatus = GlassShaderStatus.FAILED
-                    shaderErr = if (gpuInfo.isSoftwareRenderer) {
-                        "Software GL renderer (${gpuInfo.renderer})"
-                    } else {
-                        "RenderEffect blur unavailable"
-                    }
+                    shaderErr = "RenderEffect blur unavailable"
                 } else {
+                    // Always attempt real RuntimeShader compilation on API 33+ even when raw EGL
+                    // reports a software GL string (Skia/HWUI executes AGSL independently).
                     val result = runCatching {
                         val perim = LiquidGlassOpticalShaderApi33.compilePerimeterLensShader()
                         val disc = LiquidGlassOpticalShaderApi33.compileSelectionDiscShader()
@@ -539,10 +617,11 @@ object LiquidGlassWarmup {
                         shaderStatus = GlassShaderStatus.COMPILED_AND_VALIDATED
                         shaderErr = null
                     } else {
+                        val probeErr = LiquidGlassCapabilities.lastAgslProbeError()
                         shaderStatus = GlassShaderStatus.FAILED
                         shaderErr = result.exceptionOrNull()?.let {
                             "${it.javaClass.simpleName}: ${it.message.orEmpty()}"
-                        } ?: "Compile failed (perimeter=${okTriple?.first}, disc=${okTriple?.second}, morph=${okTriple?.third})"
+                        } ?: "Compile failed (perimeter=${okTriple?.first}, disc=${okTriple?.second}, morph=${okTriple?.third}${probeErr?.let { ", probe=$it" }.orEmpty()})"
                     }
                 }
 

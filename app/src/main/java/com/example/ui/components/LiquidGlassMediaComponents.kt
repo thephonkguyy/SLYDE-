@@ -68,16 +68,25 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.roundToInt
 
 private const val MEDIA_LIQUID_GLASS_LOG_TAG = "LiquidGlass"
 
 // Shared dark optical glass body colors tuned to match SLYDE's master Liquid Glass navigation bar
 // over full-bleed photo/video media while preserving crisp text and icon legibility.
-private val MediaGlassTintLiveBlur = Color(0x38080B12)
-private val MediaGlassTintFallback = Color(0x5A0E141E)
-private val MediaGlassCircleTintLiveBlur = Color(0x320A0E16)
-private val MediaGlassCircleTintFallback = Color(0x56101824)
+private val MediaGlassTintLiveBlur = Color(0x36080B12)
+private val MediaGlassTintFallbackTop = Color(0x52121926)
+private val MediaGlassTintFallbackBottom = Color(0x620A0E16)
+private val MediaGlassCircleTintLiveBlur = Color(0x300A0E16)
+private val MediaGlassCircleTintFallback = Color(0x540F1622)
 
 /**
  * Per-screen shared pool of compiled AGSL shaders and RenderEffect blur handles reused across
@@ -390,16 +399,20 @@ internal fun LiquidGlassMediaPanel(
     }
 
     val isUsingActiveAgsl = useAgsl && composeRenderEffect != null && composeRenderEffect !== pool.panelFallbackEffect
-    val bodyTint = if (hasLiveBackdrop) MediaGlassTintLiveBlur else MediaGlassTintFallback
     val borderBrush = remember { liquidGlassBorderBrush(isDark = true, isAmoled = true) }
+    val fallbackBodyBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(MediaGlassTintFallbackTop, MediaGlassTintFallbackBottom)
+        )
+    }
 
     Box(
         modifier = modifier
             .shadow(
                 elevation = glassShadowElevation,
                 shape = shape,
-                ambientColor = Color.Black.copy(alpha = 0.50f),
-                spotColor = Color.Black.copy(alpha = 0.42f)
+                ambientColor = Color.Black.copy(alpha = 0.42f),
+                spotColor = Color.Black.copy(alpha = 0.34f)
             )
             .clip(shape)
             .onSizeChanged { surfaceSize = it }
@@ -409,7 +422,8 @@ internal fun LiquidGlassMediaPanel(
                 if (surfaceOriginInRoot != pos) surfaceOriginInRoot = pos
             }
     ) {
-        // Layer 1: Live optically blurred + perimeter-refracted media backdrop
+        // Layer 1: Live optically blurred + perimeter-refracted media backdrop (no opaque black fill
+        // behind the blur so missing/transient frames never produce unexpected dark patches).
         if (hasLiveBackdrop && backdropLayer != null) {
             Box(
                 modifier = Modifier
@@ -420,7 +434,6 @@ internal fun LiquidGlassMediaPanel(
                         this.shape = shape
                     }
                     .drawBehind {
-                        drawRect(color = Color.Black)
                         if (!hasSurfacePositioned) return@drawBehind
                         val origin = backdrop.originProvider()
                         if (!origin.isSpecified) return@drawBehind
@@ -434,11 +447,14 @@ internal fun LiquidGlassMediaPanel(
             )
         }
 
-        // Layer 2: Translucent dark optical body + crisp front meniscus / Fresnel reflections
+        // Layer 2: Unified translucent optical body + single clean continuous Fresnel border
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .background(bodyTint)
+                .let { base ->
+                    if (hasLiveBackdrop) base.background(MediaGlassTintLiveBlur)
+                    else base.background(fallbackBodyBrush)
+                }
                 .drawBehind {
                     val effectiveCorner = minOf(
                         cornerRadiusPx,
@@ -460,7 +476,7 @@ internal fun LiquidGlassMediaPanel(
                             cornerRadiusPx = effectiveCorner,
                             isDark = true,
                             focusX = size.width * 0.5f,
-                            focusMagStrength = 0.55f,
+                            focusMagStrength = 0.50f,
                             rippleOriginX = size.width * 0.5f,
                             ripplePhase = 1f,
                             rippleStrength = 0f,
@@ -468,7 +484,15 @@ internal fun LiquidGlassMediaPanel(
                         )
                     }
                 }
-                .border(width = 0.75.dp, brush = borderBrush, shape = shape)
+                .let { base ->
+                    // Draw Compose outer hairline ONLY when AGSL is active; fallback already renders
+                    // a single continuous luminous Fresnel outline at exact inset inside drawBehind.
+                    if (isUsingActiveAgsl) {
+                        base.border(width = 0.75.dp, brush = borderBrush, shape = shape)
+                    } else {
+                        base
+                    }
+                }
         )
 
         // Layer 3: Sharp undistorted toolbar content (icons, filenames, metadata, sliders)
@@ -731,12 +755,18 @@ internal fun LiquidGlassCircularControlButton(
             shape = CircleShape,
             color = normalColor,
             border = normalBorder,
-            modifier = Modifier.size(size)
+            modifier = modifier
+                .size(size)
+                .let {
+                    if (contentDescription != null) {
+                        it.semantics { this.contentDescription = contentDescription }
+                    } else it
+                }
         ) {
             IconButton(
                 onClick = onClick,
                 enabled = enabled,
-                modifier = modifier
+                modifier = Modifier.fillMaxSize()
             ) {
                 content()
             }
@@ -888,49 +918,57 @@ internal fun LiquidGlassCircularControlButton(
         }
 
         // Translucent optical body: primary tint keeps Play/Pause instantly recognizable while
-        // secondary controls use the same dark Liquid Glass tone as the toolbars.
+        // secondary controls use a single unified circular glass body matching the toolbars.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
                     if (isPrimary) {
-                        drawCircle(color = accentColor.copy(alpha = if (hasLiveBackdrop) 0.72f else 0.88f))
+                        drawCircle(color = accentColor.copy(alpha = if (hasLiveBackdrop) 0.76f else 0.90f))
                         drawCircle(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.22f),
+                                    Color.White.copy(alpha = 0.20f),
                                     Color.Transparent,
                                     Color.Black.copy(alpha = 0.14f)
                                 )
                             )
                         )
-                    } else if (isUsingActiveAgsl) {
+                    } else if (hasLiveBackdrop) {
                         drawCircle(color = MediaGlassCircleTintLiveBlur)
                     } else {
-                        drawCircle(color = MediaGlassCircleTintFallback)
-                        drawSelectionDiscBodyFallback(
-                            isDark = true,
-                            liquidAccent = liquidAccent,
-                            isDirectDragging = isPressed,
-                            hasLiveBlurBackdrop = hasLiveBackdrop
+                        drawCircle(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    MediaGlassTintFallbackTop,
+                                    MediaGlassCircleTintFallback
+                                )
+                            )
                         )
                     }
                 }
-                .border(
-                    width = 0.75.dp,
-                    brush = if (isPrimary) {
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.42f),
-                                Color.White.copy(alpha = 0.08f),
-                                Color.White.copy(alpha = 0.20f)
-                            )
+                .let { base ->
+                    if (isPrimary || isUsingActiveAgsl) {
+                        base.border(
+                            width = 0.75.dp,
+                            brush = if (isPrimary) {
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.42f),
+                                        Color.White.copy(alpha = 0.10f),
+                                        Color.White.copy(alpha = 0.20f)
+                                    )
+                                )
+                            } else {
+                                borderBrush
+                            },
+                            shape = CircleShape
                         )
                     } else {
-                        borderBrush
-                    },
-                    shape = CircleShape
-                )
+                        // Single crisp circular rim handled cleanly by drawSelectionDiscRimOverlay below
+                        base
+                    }
+                }
         )
 
         // Crisp icon centered over the glass disc with gentle press magnification
@@ -1077,3 +1115,142 @@ internal fun LiquidGlassPillActionChip(
         Text(text = label, style = MaterialTheme.typography.labelSmall, color = contentColor, maxLines = 1)
     }
 }
+
+/**
+ * Pure geometry helper computing exact slider track and thumb coordinates in pixels.
+ * Guarantees:
+ *  - Active fill starts at the track start edge and ends at the exact thumb center X.
+ *  - Thumb stays strictly inside `[trackLeft, trackRight]` at 0%, 25%, 50%, 75%, and 100%.
+ *  - Zero stray endpoint dots, zero gap overflow, and RTL coordinate inversion support.
+ */
+internal data class SyldeSliderGeometry(
+    val trackLeftPx: Float,
+    val trackRightPx: Float,
+    val thumbCenterX: Float,
+    val activeStartX: Float,
+    val activeEndX: Float
+)
+
+internal fun computeSyldeSliderGeometry(
+    fraction: Float,
+    widthPx: Float,
+    thumbRadiusPx: Float,
+    isRtl: Boolean = false
+): SyldeSliderGeometry {
+    val safeW = widthPx.coerceAtLeast(1f)
+    val safePad = thumbRadiusPx.coerceIn(0f, safeW * 0.5f)
+    val left = safePad
+    val right = (safeW - safePad).coerceAtLeast(left)
+    val span = (right - left).coerceAtLeast(0f)
+    val f = if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 0f
+    val thumbX = if (isRtl) right - span * f else left + span * f
+    val activeStart = if (isRtl) thumbX else left
+    val activeEnd = if (isRtl) right else thumbX
+    return SyldeSliderGeometry(
+        trackLeftPx = left,
+        trackRightPx = right,
+        thumbCenterX = thumbX.coerceIn(left, right),
+        activeStartX = activeStart.coerceIn(left, right),
+        activeEndX = activeEnd.coerceIn(left, right)
+    )
+}
+
+/**
+ * Artifact-free Material 3 slider for SYLDE's media players (video timeline, audio timeline,
+ * subtitle sync offset, and custom media sliders).
+ *
+ * Replaces Material 3 1.3+'s default `SliderDefaults.Track` which renders a stray blue stop
+ * indicator dot at the far-right end of the inactive track and splits a gap around the thumb.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SyldeMediaSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    onValueChangeFinished: (() -> Unit)? = null,
+    activeTrackColor: Color = MaterialTheme.colorScheme.primary,
+    inactiveTrackColor: Color = Color.White.copy(alpha = 0.24f),
+    thumbColor: Color = MaterialTheme.colorScheme.primary,
+    trackHeight: Dp = 4.dp,
+    thumbRadius: Dp = 7.dp
+) {
+    val rangeSpan = (valueRange.endInclusive - valueRange.start).takeIf { it > 0f } ?: 1f
+    val clampedValue = if (value.isFinite()) value.coerceIn(valueRange.start, valueRange.endInclusive) else valueRange.start
+    val normalizedFraction = ((clampedValue - valueRange.start) / rangeSpan).coerceIn(0f, 1f)
+    val thumbDiameter = thumbRadius * 2
+
+    Slider(
+        value = clampedValue,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        enabled = enabled,
+        valueRange = valueRange,
+        colors = SliderDefaults.colors(
+            thumbColor = thumbColor,
+            activeTrackColor = activeTrackColor,
+            inactiveTrackColor = inactiveTrackColor,
+            disabledThumbColor = thumbColor.copy(alpha = 0.45f),
+            disabledActiveTrackColor = activeTrackColor.copy(alpha = 0.45f),
+            disabledInactiveTrackColor = inactiveTrackColor.copy(alpha = 0.45f)
+        ),
+        thumb = {
+            Canvas(modifier = Modifier.size(thumbDiameter)) {
+                val r = (size.minDimension * 0.5f).coerceAtLeast(1f)
+                // Soft contact shadow ring for clear visibility over bright video frames
+                drawCircle(
+                    color = Color.Black.copy(alpha = if (enabled) 0.26f else 0.12f),
+                    radius = r
+                )
+                drawCircle(
+                    color = if (enabled) thumbColor else thumbColor.copy(alpha = 0.45f),
+                    radius = (r - 0.5.dp.toPx()).coerceAtLeast(1f)
+                )
+                // Subtle glass highlight dot inside thumb rim
+                drawCircle(
+                    color = Color.White.copy(alpha = if (enabled) 0.28f else 0.12f),
+                    radius = (r * 0.34f).coerceAtLeast(1f),
+                    center = Offset(center.x - r * 0.22f, center.y - r * 0.22f)
+                )
+            }
+        },
+        track = { _ ->
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(maxOf(thumbDiameter, trackHeight))
+            ) {
+                val cy = size.height * 0.5f
+                val strokePx = trackHeight.toPx().coerceAtLeast(1f)
+                val geom = computeSyldeSliderGeometry(
+                    fraction = normalizedFraction,
+                    widthPx = size.width,
+                    thumbRadiusPx = thumbRadius.toPx(),
+                    isRtl = layoutDirection == LayoutDirection.Rtl
+                )
+                // Continuous inactive background track (no stop-indicator dot!)
+                drawLine(
+                    color = if (enabled) inactiveTrackColor else inactiveTrackColor.copy(alpha = 0.45f),
+                    start = Offset(geom.trackLeftPx, cy),
+                    end = Offset(geom.trackRightPx, cy),
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round
+                )
+                // Active progress fill ends strictly at the exact thumb position (zero right-end artifact)
+                if (geom.activeEndX > geom.activeStartX + 0.5f) {
+                    drawLine(
+                        color = if (enabled) activeTrackColor else activeTrackColor.copy(alpha = 0.45f),
+                        start = Offset(geom.activeStartX, cy),
+                        end = Offset(geom.activeEndX, cy),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+        },
+        modifier = modifier
+    )
+}
+

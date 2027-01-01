@@ -12,6 +12,8 @@ import com.example.ui.components.LiquidGlassLevel
 import com.example.ui.components.LiquidGlassRenderTier
 import com.example.ui.components.resolveGlassIntensityProfile
 import com.example.ui.components.resolveLiquidGlassLevel
+import com.example.ui.components.resolveLiquidGlassTierLabel
+import com.example.ui.components.resolveRefractionStatus
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -71,17 +73,32 @@ class LiquidGlassRuntimeTest {
             ).first
         )
 
-        // Ordinary RenderEffect blur (no shader refraction) MUST be FROSTED, never LIQUID
-        val blurResult = resolveLiquidGlassLevel(
+        // Tier 2 RenderEffect + BitmapMesh refraction -> LIQUID (while preserving real AGSL error)
+        val hybridMeshResult = resolveLiquidGlassLevel(
             liquidGlassEnabled = true,
             effectiveTier = LiquidGlassRenderTier.RENDER_EFFECT_BLUR,
             hasLiveBackdropSample = true,
             accessibility = normalAccess,
             hardwareAccelerated = true,
-            agslError = "compile failed"
+            agslError = "compile failed",
+            hasRefractionMesh = true
         )
-        assertEquals(LiquidGlassLevel.FROSTED, blurResult.first)
-        assertTrue(blurResult.second.contains("compile failed"))
+        assertEquals(LiquidGlassLevel.LIQUID, hybridMeshResult.first)
+        assertTrue(hybridMeshResult.second.contains("compile failed"))
+        assertTrue(hybridMeshResult.second.contains("BitmapMesh"))
+
+        // Tier 2 RenderEffect BEFORE BitmapMesh is ready -> honestly FROSTED until mesh arrives
+        val blurOnlyResult = resolveLiquidGlassLevel(
+            liquidGlassEnabled = true,
+            effectiveTier = LiquidGlassRenderTier.RENDER_EFFECT_BLUR,
+            hasLiveBackdropSample = true,
+            accessibility = normalAccess,
+            hardwareAccelerated = true,
+            agslError = "compile failed",
+            hasRefractionMesh = false
+        )
+        assertEquals(LiquidGlassLevel.FROSTED, blurOnlyResult.first)
+        assertTrue(blurOnlyResult.second.contains("compile failed"))
 
         // AGSL with live backdrop sample -> LIQUID
         assertEquals(
@@ -95,9 +112,9 @@ class LiquidGlassRuntimeTest {
             ).first
         )
 
-        // AGSL awaiting first backdrop sample -> FROSTED
+        // AGSL ready and capturing first backdrop frame -> LIQUID (never misleadingly FROSTED)
         assertEquals(
-            LiquidGlassLevel.FROSTED,
+            LiquidGlassLevel.LIQUID,
             resolveLiquidGlassLevel(
                 liquidGlassEnabled = true,
                 effectiveTier = LiquidGlassRenderTier.AGSL_SHADER,
@@ -119,7 +136,7 @@ class LiquidGlassRuntimeTest {
             ).first
         )
 
-        // Canvas optical fallback after repeated strip failures -> FROSTED
+        // Canvas optical fallback while capture retries automatically -> FROSTED
         val fallbackResult = resolveLiquidGlassLevel(
             liquidGlassEnabled = true,
             effectiveTier = LiquidGlassRenderTier.CANVAS_OPTICAL,
@@ -129,7 +146,42 @@ class LiquidGlassRuntimeTest {
             bitmapCaptureFailed = true
         )
         assertEquals(LiquidGlassLevel.FROSTED, fallbackResult.first)
-        assertTrue(fallbackResult.second.contains("failed repeatedly"))
+        assertTrue(fallbackResult.second.contains("retrying automatically"))
+    }
+
+    @Test
+    fun `tier labels and refraction status accurately reflect active optical pipeline`() {
+        assertEquals(
+            "Tier 1 — AGSL GPU Shader",
+            resolveLiquidGlassTierLabel(LiquidGlassRenderTier.AGSL_SHADER)
+        )
+        assertEquals(
+            "Tier 2 — RenderEffect + BitmapMesh",
+            resolveLiquidGlassTierLabel(LiquidGlassRenderTier.RENDER_EFFECT_BLUR, hasRefractionMesh = true)
+        )
+        assertEquals(
+            "Tier 2 — RenderEffect Hybrid",
+            resolveLiquidGlassTierLabel(LiquidGlassRenderTier.RENDER_EFFECT_BLUR, hasRefractionMesh = false)
+        )
+        assertEquals(
+            "Tier 3 — BitmapMesh Optical",
+            resolveLiquidGlassTierLabel(LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP)
+        )
+        assertTrue(
+            resolveRefractionStatus(
+                liquidGlassEnabled = true,
+                effectiveTier = LiquidGlassRenderTier.RENDER_EFFECT_BLUR,
+                hasLiveBackdropSample = true,
+                hasRefractionMesh = true
+            ).contains("BitmapMesh")
+        )
+        assertTrue(
+            resolveRefractionStatus(
+                liquidGlassEnabled = false,
+                effectiveTier = LiquidGlassRenderTier.AGSL_SHADER,
+                hasLiveBackdropSample = true
+            ).contains("Inactive")
+        )
     }
 
     @Test
@@ -174,8 +226,11 @@ class LiquidGlassRuntimeTest {
             backdropStatus = GlassBackdropStatus.SAMPLING_OK,
             backdropSizePx = "270×44",
             activeRenderTier = LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP,
+            activeTierLabel = "Tier 3 — BitmapMesh Optical",
+            refractionStatus = "Active (BitmapMesh curved meniscus refraction)",
             activeGlassLevel = LiquidGlassLevel.LIQUID,
             fallbackReason = "Using Android <=11 cropped live backdrop + blur + drawBitmapMesh refraction",
+            lastRuntimeError = "PROBE: simulated log check",
             liquidGlassEnabled = true,
             glassIntensity = GlassIntensity.LIQUID,
             themeMode = ThemeMode.AMOLED
@@ -183,8 +238,11 @@ class LiquidGlassRuntimeTest {
 
         assertTrue(unsampled.contains("Adreno (TM) 618"))
         assertTrue(unsampled.contains("Active Glass Level: LIQUID"))
+        assertTrue(unsampled.contains("Active Rendering Tier: Tier 3 — BitmapMesh Optical"))
         assertTrue(unsampled.contains("Active Engine Tier: BITMAP_OPTICS_BACKDROP"))
+        assertTrue(unsampled.contains("Refraction Status: Active (BitmapMesh curved meniscus refraction)"))
         assertTrue(unsampled.contains("Backdrop Sampling: Sampling OK (270×44)"))
+        assertTrue(unsampled.contains("Last Runtime Error: PROBE: simulated log check"))
         assertTrue(unsampled.contains("Not measured yet"))
         assertTrue(unsampled.contains("Liquid Glass Toggle: ON"))
     }

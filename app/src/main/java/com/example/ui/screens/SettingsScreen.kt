@@ -1507,7 +1507,7 @@ private fun LiquidGlassDiagnosticsCard(
                 )
             }
             Text(
-                text = "Engine: ${diag.activeRenderTier.name} • API ${diag.sdkInt} • ${diag.gpuRenderer}",
+                text = "${diag.activeTierLabel} • API ${diag.sdkInt} • ${diag.gpuRenderer}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
@@ -1519,6 +1519,14 @@ private fun LiquidGlassDiagnosticsCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Refraction: ${diag.refractionStatus}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("liquid_glass_refraction_status")
             )
             val pacingText = if (diag.measuredFps != null && diag.avgFrameMs != null && diag.frameSampleCount > 0) {
                 "Measured: ${"%.1f".format(diag.measuredFps)} FPS (${"%.1f".format(diag.avgFrameMs)} ms avg, ${diag.frameSampleCount} frames)"
@@ -1537,6 +1545,15 @@ private fun LiquidGlassDiagnosticsCard(
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
+            diag.lastRuntimeError?.let { errText ->
+                Text(
+                    text = "Last error: $errText",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AccentWarning,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End

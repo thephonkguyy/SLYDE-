@@ -26,7 +26,8 @@ data class LiquidGlassGpuInfo(
     val shaderCompileSupported: Boolean = false,
     val supportsExternalOesTexture: Boolean = false,
     val isSoftwareRenderer: Boolean = false,
-    val probeError: String? = null
+    val probeError: String? = null,
+    val shaderError: String? = null
 ) {
     val supportsGles2: Boolean
         get() = glesMajor >= 2 && shaderCompileSupported && !isSoftwareRenderer
@@ -38,6 +39,7 @@ data class LiquidGlassGpuInfo(
         val status = when {
             !isProbed -> "unprobed"
             probeError != null -> "error=$probeError"
+            shaderError != null -> "shaderError=$shaderError"
             else -> "ok"
         }
         return "GPU[$vendor | $renderer | GLES $glesMajor.$glesMinor ($glesVersionString) | shader=$shaderCompileSupported | sw=$isSoftwareRenderer | $status]"
@@ -47,8 +49,8 @@ data class LiquidGlassGpuInfo(
 /**
  * Crash-safe, one-shot offscreen EGL14/GLES20 capability probe.
  * Queries real driver strings (`GL_VENDOR`, `GL_RENDERER`, `GL_VERSION`) and verifies
- * fragment-shader compilation using a minimal 1×1 pbuffer context that is always destroyed
- * immediately after inspection.
+ * optical fragment-shader compilation using a minimal 1×1 pbuffer context that is always
+ * destroyed immediately after inspection.
  */
 object LiquidGlassGpuProbe {
 
@@ -61,13 +63,24 @@ object LiquidGlassGpuProbe {
         }
     """
 
+    // Strictly GLSL ES 2.0/3.0/3.2 compatible optical math probe (zero reserved keywords, guarded precision).
     private const val PROBE_FRAGMENT_SHADER = """
+        #ifdef GL_FRAGMENT_PRECISION_HIGH
+        precision highp float;
+        #else
         precision mediump float;
+        #endif
         uniform vec2 uSize;
         void main() {
-            vec2 uv = gl_FragCoord.xy / max(uSize, vec2(1.0));
+            vec2 safeSize = max(uSize, vec2(1.0));
+            vec2 uv = gl_FragCoord.xy / safeSize;
+            vec2 p = uv - vec2(0.5);
+            float d = length(p);
             float rim = smoothstep(0.0, 0.25, min(uv.x, min(uv.y, min(1.0 - uv.x, 1.0 - uv.y))));
-            gl_FragColor = vec4(vec3(rim), 1.0);
+            float wave = exp(-d * 2.0) * (0.5 + 0.5 * sin(uv.x * 6.283185));
+            float spec = pow(max(dot(normalize(vec2(-0.4, -0.9)), p / max(d, 0.001)), 0.0001), 3.0);
+            vec3 col = mix(vec3(rim), vec3(0.55, 0.86, 1.0), clamp(wave * spec * 0.2, 0.0, 1.0));
+            gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(1.0)), 1.0);
         }
     """
 
@@ -128,6 +141,8 @@ object LiquidGlassGpuProbe {
             combined.contains("android emulator opengl es translator") && combined.contains("software")
     }
 
+    private fun eglErrHex(): String = "0x" + Integer.toHexString(EGL14.eglGetError())
+
     private fun executeEglProbe(): LiquidGlassGpuInfo {
         var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
         var surface: EGLSurface = EGL14.EGL_NO_SURFACE
@@ -135,11 +150,11 @@ object LiquidGlassGpuProbe {
         try {
             display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
             if (display == EGL14.EGL_NO_DISPLAY) {
-                return LiquidGlassGpuInfo(isProbed = true, probeError = "EGL_NO_DISPLAY")
+                return LiquidGlassGpuInfo(isProbed = true, probeError = "EGL_NO_DISPLAY (${eglErrHex()})")
             }
             val version = IntArray(2)
             if (!EGL14.eglInitialize(display, version, 0, version, 1)) {
-                return LiquidGlassGpuInfo(isProbed = true, probeError = "eglInitialize_failed")
+                return LiquidGlassGpuInfo(isProbed = true, probeError = "eglInitialize_failed (${eglErrHex()})")
             }
 
             val configAttribs = intArrayOf(
@@ -157,7 +172,7 @@ object LiquidGlassGpuProbe {
                 numConfigs[0] == 0 ||
                 configs[0] == null
             ) {
-                return LiquidGlassGpuInfo(isProbed = true, probeError = "eglChooseConfig_failed")
+                return LiquidGlassGpuInfo(isProbed = true, probeError = "eglChooseConfig_failed (${eglErrHex()})")
             }
 
             val contextAttribs = intArrayOf(
@@ -166,7 +181,7 @@ object LiquidGlassGpuProbe {
             )
             context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, contextAttribs, 0)
             if (context == EGL14.EGL_NO_CONTEXT) {
-                return LiquidGlassGpuInfo(isProbed = true, probeError = "eglCreateContext_failed")
+                return LiquidGlassGpuInfo(isProbed = true, probeError = "eglCreateContext_failed (${eglErrHex()})")
             }
 
             val pbufferAttribs = intArrayOf(
@@ -176,11 +191,11 @@ object LiquidGlassGpuProbe {
             )
             surface = EGL14.eglCreatePbufferSurface(display, configs[0], pbufferAttribs, 0)
             if (surface == EGL14.EGL_NO_SURFACE) {
-                return LiquidGlassGpuInfo(isProbed = true, probeError = "eglCreatePbufferSurface_failed")
+                return LiquidGlassGpuInfo(isProbed = true, probeError = "eglCreatePbufferSurface_failed (${eglErrHex()})")
             }
 
             if (!EGL14.eglMakeCurrent(display, surface, surface, context)) {
-                return LiquidGlassGpuInfo(isProbed = true, probeError = "eglMakeCurrent_failed")
+                return LiquidGlassGpuInfo(isProbed = true, probeError = "eglMakeCurrent_failed (${eglErrHex()})")
             }
 
             val vendor = GLES20.glGetString(GLES20.GL_VENDOR).orEmpty().ifBlank { "Unknown" }
@@ -188,9 +203,14 @@ object LiquidGlassGpuProbe {
             val glesVersionStr = GLES20.glGetString(GLES20.GL_VERSION).orEmpty().ifBlank { "Unknown" }
             val extensions = GLES20.glGetString(GLES20.GL_EXTENSIONS).orEmpty()
             val (major, minor) = parseGlesMajorMinor(glesVersionStr)
-            val shaderOk = verifyMinimalShaderProgram()
+            val shaderError = verifyMinimalShaderProgram()
+            val shaderOk = shaderError == null
             val hasExternalOes = extensions.contains("GL_OES_EGL_image_external")
             val isSoftware = isLikelySoftwareRenderer(renderer, vendor)
+
+            if (shaderError != null) {
+                Log.w(LOG_TAG, "GLES optical shader probe error on $renderer: $shaderError")
+            }
 
             return LiquidGlassGpuInfo(
                 isProbed = true,
@@ -201,7 +221,8 @@ object LiquidGlassGpuProbe {
                 glesMinor = minor,
                 shaderCompileSupported = shaderOk,
                 supportsExternalOesTexture = hasExternalOes,
-                isSoftwareRenderer = isSoftware
+                isSoftwareRenderer = isSoftware,
+                shaderError = shaderError
             )
         } finally {
             if (display != EGL14.EGL_NO_DISPLAY) {
@@ -219,30 +240,43 @@ object LiquidGlassGpuProbe {
         }
     }
 
-    private fun verifyMinimalShaderProgram(): Boolean {
+    /** Returns null when compile & link succeeded, otherwise the driver error message. */
+    private fun verifyMinimalShaderProgram(): String? {
         val vs = GLES20.glCreateShader(GLES20.GL_VERTEX_SHADER)
         val fs = GLES20.glCreateShader(GLES20.GL_FRAGMENT_SHADER)
         val program = GLES20.glCreateProgram()
         return try {
-            if (vs == 0 || fs == 0 || program == 0) return false
+            if (vs == 0 || fs == 0 || program == 0) {
+                return "glCreateShader/Program returned 0 (glErr=0x${Integer.toHexString(GLES20.glGetError())})"
+            }
             GLES20.glShaderSource(vs, PROBE_VERTEX_SHADER)
             GLES20.glCompileShader(vs)
             val vsStatus = IntArray(1)
             GLES20.glGetShaderiv(vs, GLES20.GL_COMPILE_STATUS, vsStatus, 0)
-            if (vsStatus[0] == 0) return false
+            if (vsStatus[0] == 0) {
+                val info = GLES20.glGetShaderInfoLog(vs).orEmpty().trim()
+                return "VS compile failed: ${info.ifBlank { "unknown" }}"
+            }
 
             GLES20.glShaderSource(fs, PROBE_FRAGMENT_SHADER)
             GLES20.glCompileShader(fs)
             val fsStatus = IntArray(1)
             GLES20.glGetShaderiv(fs, GLES20.GL_COMPILE_STATUS, fsStatus, 0)
-            if (fsStatus[0] == 0) return false
+            if (fsStatus[0] == 0) {
+                val info = GLES20.glGetShaderInfoLog(fs).orEmpty().trim()
+                return "FS compile failed: ${info.ifBlank { "unknown" }}"
+            }
 
             GLES20.glAttachShader(program, vs)
             GLES20.glAttachShader(program, fs)
             GLES20.glLinkProgram(program)
             val linkStatus = IntArray(1)
             GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, linkStatus, 0)
-            linkStatus[0] != 0
+            if (linkStatus[0] == 0) {
+                val info = GLES20.glGetProgramInfoLog(program).orEmpty().trim()
+                return "Program link failed: ${info.ifBlank { "unknown" }}"
+            }
+            null
         } finally {
             if (program != 0) GLES20.glDeleteProgram(program)
             if (vs != 0) GLES20.glDeleteShader(vs)

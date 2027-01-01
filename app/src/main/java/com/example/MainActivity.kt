@@ -471,8 +471,9 @@ private fun SlydeFixRoot(
         viewModel.refreshNotificationStatuses()
     }
 
-    LaunchedEffect(audioState.isPlaying) {
-        if (audioState.isPlaying && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedNotificationPermission) {
+    val isVideoViewerActive = activeViewer is ActiveViewer.VideoPlayer
+    LaunchedEffect(audioState.isPlaying, isVideoViewerActive) {
+        if ((audioState.isPlaying || isVideoViewerActive) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedNotificationPermission) {
             val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
                 askedNotificationPermission = true

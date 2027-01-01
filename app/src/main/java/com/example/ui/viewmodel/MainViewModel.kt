@@ -1554,6 +1554,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             audioPlaybackManager.setExpanded(true)
             return
         }
+        if (intent.getBooleanExtra(SyldeAudioService.EXTRA_OPEN_VIDEO_PLAYER, false)) {
+            audioPlaybackManager.setExpanded(false)
+            return
+        }
         val uris = IncomingFileResolver.extractIncomingUris(intent)
         if (uris.isEmpty()) return
         val app = getApplication<Application>()

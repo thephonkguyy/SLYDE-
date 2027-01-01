@@ -955,7 +955,7 @@ fun AudioPlayerSheet(
                 )
             }
             Spacer(modifier = Modifier.height(18.dp))
-            Slider(
+            SyldeMediaSlider(
                 value = (positionMs.toFloat() / durationMs.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f),
                 enabled = player != null,
                 onValueChange = { frac ->
@@ -963,6 +963,7 @@ fun AudioPlayerSheet(
                     positionMs = target
                     player?.seekTo(target)
                 },
+                inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f),
                 modifier = Modifier.fillMaxWidth()
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

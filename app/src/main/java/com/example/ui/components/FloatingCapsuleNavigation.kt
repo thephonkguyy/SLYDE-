@@ -753,7 +753,8 @@ private fun SelectionLensDisc(
         (effectiveTier == LiquidGlassRenderTier.AGSL_SHADER ||
             effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR) &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val useBitmapOptics = effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP
+    val useBitmapOptics = effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP ||
+        effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR
     val hasActiveLiveBackdrop = supportsLiveBackdrop || (useBitmapOptics && backdropSnapshot != null)
     val useAgslShader = effectiveTier == LiquidGlassRenderTier.AGSL_SHADER &&
         supportsLiveBackdrop &&
@@ -930,8 +931,9 @@ private fun SelectionLensDisc(
             .clip(CircleShape)
             .testTag("nav_selection_indicator")
     ) {
-        // Layer 1 & 2: Pixel-locked live backdrop magnification + curved water-meniscus shader (or RenderEffect blur + optical zoom)
-        if (supportsLiveBackdrop && backdropLayer != null) {
+        // Layer 1 & 2: Pixel-locked live backdrop magnification + curved water-meniscus shader (Tier 1 AGSL)
+        // or real rounded-pill drawBitmapMesh refraction + edge chromatic dispersion (Tier 2 & Tier 3).
+        if (useAgslShader && supportsLiveBackdrop && backdropLayer != null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -951,18 +953,95 @@ private fun SelectionLensDisc(
                         val discYInRoot = containerOrigin.y + innerPadTopPx
                         // Counter-scale around the same pivot as the parent droplet stretch so the
                         // sampled backdrop stays 1:1 pixel-aligned with the real screen during motion.
-                        // On RenderEffect-only tier (API 31–32 / shader fallback), apply subtle 1.045x
-                        // optical magnification directly so the lens still magnifies behind the glass.
                         val speed = motionSpeedProvider().safeFinite(0f).coerceIn(0f, 1f)
                         val dir = motionDirProvider().safeFinite(0f).coerceIn(-1f, 1f)
                         val stretchX = (1f + speed * 0.14f).coerceAtLeast(1f)
                         val squashY = (1f / sqrt(stretchX)).safeFinite(1f).coerceAtLeast(0.5f)
                         val pivotFracX = (0.5f - dir * speed * 0.08f).safeFinite(0.5f).coerceIn(0.36f, 0.64f)
                         val pivot = Offset(size.width * pivotFracX, size.height * 0.5f)
-                        val fallbackOpticalZoom = if (useAgslShader) 1f else 1.045f
                         scale(
-                            scaleX = fallbackOpticalZoom / stretchX,
-                            scaleY = fallbackOpticalZoom / squashY,
+                            scaleX = 1f / stretchX,
+                            scaleY = 1f / squashY,
+                            pivot = pivot
+                        ) {
+                            drawBackdropLayerSafely(
+                                backdropLayer = backdropLayer,
+                                backdropState = backdropState,
+                                translateX = backdropOrigin.x - discXInRoot,
+                                translateY = backdropOrigin.y - discYInRoot
+                            )
+                        }
+                    }
+            )
+        } else if (useBitmapOptics && backdropSnapshot != null && !isUnderRowFallback) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        drawRect(color = backdropBaseColor)
+                        if (!hasInnerContainerPositioned()) return@drawBehind
+                        val containerOrigin = innerContainerOriginInRoot()
+                        val clampedX = clampedXProvider().safeFinite(0f)
+                        val discOrigin = Offset(
+                            x = containerOrigin.x + clampedX,
+                            y = containerOrigin.y + innerPadTopPx
+                        )
+                        val speed = motionSpeedProvider().safeFinite(0f).coerceIn(0f, 1f)
+                        val dir = motionDirProvider().safeFinite(0f).coerceIn(-1f, 1f)
+                        val stretchX = (1f + speed * 0.14f).coerceAtLeast(1f)
+                        val squashY = (1f / sqrt(stretchX)).safeFinite(1f).coerceAtLeast(0.5f)
+                        val pivotFracX = (0.5f - dir * speed * 0.08f).safeFinite(0.5f).coerceIn(0.36f, 0.64f)
+                        val pivot = Offset(size.width * pivotFracX, size.height * 0.5f)
+                        scale(
+                            scaleX = 1f / stretchX,
+                            scaleY = 1f / squashY,
+                            pivot = pivot
+                        ) {
+                            drawRefractedBackdropMesh(
+                                snapshot = backdropSnapshot,
+                                surfaceOriginInRoot = discOrigin,
+                                scratch = discMeshScratch,
+                                magnification = 1.07f + 0.03f * intensityProfile.refractionScale,
+                                meniscusRefractPx = with(density) { (5.2f * intensityProfile.refractionScale).dp.toPx() }.safeFinite(5.2f),
+                                chromaPx = with(density) { (0.85f * intensityProfile.chromaScale).dp.toPx() }.safeFinite(0f),
+                                focusXFraction = 0.5f,
+                                focusStrength = if (isDirectDragging) 0.90f else 0.45f,
+                                motionSpeed = speed,
+                                isCircular = true,
+                                cornerRadiusPx = minOf(size.width, size.height) * 0.5f,
+                                rimBandPx = with(density) { 9.dp.toPx() }.safeFinite(9f)
+                            )
+                        }
+                    }
+            )
+        } else if (supportsLiveBackdrop && backdropLayer != null) {
+            // Instant first-frame RenderEffect blur + optical zoom on Tier 2 before the first strip snapshot arrives
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        renderEffect = discRenderEffect
+                        clip = true
+                        shape = CircleShape
+                    }
+                    .drawBehind {
+                        drawRect(color = backdropBaseColor)
+                        if (!hasInnerContainerPositioned()) return@drawBehind
+                        val backdropOrigin = backdropOriginInRoot?.invoke() ?: Offset.Zero
+                        if (!backdropOrigin.isSpecified) return@drawBehind
+                        val containerOrigin = innerContainerOriginInRoot()
+                        val clampedX = clampedXProvider().safeFinite(0f)
+                        val discXInRoot = containerOrigin.x + clampedX
+                        val discYInRoot = containerOrigin.y + innerPadTopPx
+                        val speed = motionSpeedProvider().safeFinite(0f).coerceIn(0f, 1f)
+                        val dir = motionDirProvider().safeFinite(0f).coerceIn(-1f, 1f)
+                        val stretchX = (1f + speed * 0.14f).coerceAtLeast(1f)
+                        val squashY = (1f / sqrt(stretchX)).safeFinite(1f).coerceAtLeast(0.5f)
+                        val pivotFracX = (0.5f - dir * speed * 0.08f).safeFinite(0.5f).coerceIn(0.36f, 0.64f)
+                        val pivot = Offset(size.width * pivotFracX, size.height * 0.5f)
+                        scale(
+                            scaleX = 1.045f / stretchX,
+                            scaleY = 1.045f / squashY,
                             pivot = pivot
                         ) {
                             drawBackdropLayerSafely(
@@ -994,13 +1073,14 @@ private fun SelectionLensDisc(
                                 snapshot = backdropSnapshot,
                                 surfaceOriginInRoot = discOrigin,
                                 scratch = discMeshScratch,
-                                magnification = 1.095f,
-                                meniscusRefractPx = with(density) { 5.5.dp.toPx() }.safeFinite(5.5f),
-                                chromaPx = 0f,
+                                magnification = 1.07f + 0.03f * intensityProfile.refractionScale,
+                                meniscusRefractPx = with(density) { (5.2f * intensityProfile.refractionScale).dp.toPx() }.safeFinite(5.2f),
+                                chromaPx = with(density) { (0.85f * intensityProfile.chromaScale).dp.toPx() }.safeFinite(0f),
                                 focusXFraction = 0.5f,
                                 focusStrength = if (isDirectDragging) 0.90f else 0.45f,
                                 motionSpeed = motionSpeedProvider().safeFinite(0f).coerceIn(0f, 1f),
                                 isCircular = true,
+                                cornerRadiusPx = minOf(size.width, size.height) * 0.5f,
                                 rimBandPx = with(density) { 9.dp.toPx() }.safeFinite(9f)
                             )
                         }
@@ -1192,7 +1272,8 @@ private fun LiquidGlassBackdropLayer(
         (effectiveTier == LiquidGlassRenderTier.AGSL_SHADER ||
             effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR) &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val useBitmapOptics = effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP
+    val useBitmapOptics = effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP ||
+        effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR
     val useAgslShader = effectiveTier == LiquidGlassRenderTier.AGSL_SHADER &&
         supportsLiveBackdrop &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -1314,8 +1395,10 @@ private fun LiquidGlassBackdropLayer(
             }
             .clip(shape)
     ) {
-        // Layer 1: Live optically magnified + edge-refracted backdrop (isolated from crisp icons/text)
-        if (supportsLiveBackdrop && backdropLayer != null) {
+        // Layer 1: Live optically magnified + edge-refracted backdrop (isolated from crisp icons/text).
+        // Tier 1 uses AGSL per-pixel refraction; Tier 2 & 3 use rounded-pill BitmapMesh refraction +
+        // edge chromatic shimmer (with instant RenderEffect blur on Tier 2 before the first strip arrives).
+        if (useAgslShader && supportsLiveBackdrop && backdropLayer != null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1353,18 +1436,51 @@ private fun LiquidGlassBackdropLayer(
                         } else {
                             0.5f
                         }
+                        val meshMag = if (isCircularDroplet) {
+                            1.055f + 0.03f * intensityProfile.refractionScale
+                        } else {
+                            1.045f + 0.025f * intensityProfile.refractionScale
+                        }
+                        val meshRefractPx = with(density) {
+                            ((if (isCircularDroplet) 5.0f else 4.8f) * intensityProfile.refractionScale).dp.toPx()
+                        }.safeFinite(4.8f)
+                        val meshChromaPx = with(density) {
+                            (0.75f * intensityProfile.chromaScale).dp.toPx()
+                        }.safeFinite(0f)
                         drawRefractedBackdropMesh(
                             snapshot = backdropSnapshot,
                             surfaceOriginInRoot = surfaceOriginInRoot,
                             scratch = meshScratch,
-                            magnification = if (isCircularDroplet) 1.055f else 1.045f,
-                            meniscusRefractPx = with(density) { (if (isCircularDroplet) 4.8.dp else 4.5.dp).toPx() }.safeFinite(4.5f),
-                            chromaPx = 0f,
+                            magnification = meshMag,
+                            meniscusRefractPx = meshRefractPx,
+                            chromaPx = meshChromaPx,
                             focusXFraction = focusFrac,
                             focusStrength = quantizedLens.focusMagStrength.coerceIn(0f, 1f),
                             isCircular = isCircularDroplet,
                             cornerRadiusPx = effectiveCorner,
                             rimBandPx = with(density) { 10.dp.toPx() }.safeFinite(10f)
+                        )
+                    }
+            )
+        } else if (supportsLiveBackdrop && backdropLayer != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        renderEffect = composeRenderEffect
+                        clip = true
+                        this.shape = shape
+                    }
+                    .drawBehind {
+                        drawRect(color = backdropBaseColor)
+                        if (!hasSurfacePositioned) return@drawBehind
+                        val origin = backdropOriginInRoot?.invoke() ?: Offset.Zero
+                        if (!origin.isSpecified) return@drawBehind
+                        drawBackdropLayerSafely(
+                            backdropLayer = backdropLayer,
+                            backdropState = backdropState,
+                            translateX = origin.x - surfaceOriginInRoot.x,
+                            translateY = origin.y - surfaceOriginInRoot.y
                         )
                     }
             )
@@ -1503,12 +1619,14 @@ fun FloatingCapsuleNavigationBar(
         runtimeAgslFailed = runtimeAgslFailed,
         bitmapCaptureFailed = stripCapturer.captureFailed
     )
-    val stripLayer = if (liquidGlassEnabled && effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP) {
+    val usesBitmapMeshRefraction = effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP ||
+        effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR
+    val stripLayer = if (liquidGlassEnabled && usesBitmapMeshRefraction) {
         rememberGraphicsLayer()
     } else {
         null
     }
-    val activeBitmapSnapshot = if (effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP) {
+    val activeBitmapSnapshot = if (usesBitmapMeshRefraction) {
         stripCapturer.snapshot
     } else {
         null
@@ -1648,12 +1766,14 @@ fun FloatingCapsuleNavigationBar(
         isDark -> com.example.model.ThemeMode.DARK
         else -> com.example.model.ThemeMode.LIGHT
     }
+    val hasRefractionMesh = activeBitmapSnapshot != null
     LaunchedEffect(
         liquidGlassEnabled,
         glass.glassIntensity,
         navThemeMode,
         effectiveTier,
         hasLiveBackdropSample,
+        hasRefractionMesh,
         glassCapabilities.isHardwareAccelerated,
         stripCapturer.captureFailed
     ) {
@@ -1664,7 +1784,8 @@ fun FloatingCapsuleNavigationBar(
             hardwareAccelerated = glassCapabilities.isHardwareAccelerated,
             effectiveTier = effectiveTier,
             hasLiveBackdropSample = hasLiveBackdropSample,
-            bitmapCaptureFailed = stripCapturer.captureFailed
+            bitmapCaptureFailed = stripCapturer.captureFailed,
+            hasRefractionMesh = hasRefractionMesh
         )
     }
     LaunchedEffect(clampedSelected, isDirectDragging, isMorphing, liquidGlassEnabled) {
@@ -1821,7 +1942,7 @@ fun FloatingCapsuleNavigationBar(
         stripResumeTick
     ) {
         if (!liquidGlassEnabled ||
-            effectiveTier != LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP ||
+            !usesBitmapMeshRefraction ||
             effectiveBackdropLayer == null ||
             backdropState == null ||
             stripLayer == null

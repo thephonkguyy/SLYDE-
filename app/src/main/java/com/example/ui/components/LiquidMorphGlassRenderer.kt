@@ -339,7 +339,8 @@ internal fun LiquidMorphGlassSurface(
             effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR) &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val useBitmapOptics = liquidGlassEnabled &&
-        effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP &&
+        (effectiveTier == LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP ||
+            effectiveTier == LiquidGlassRenderTier.RENDER_EFFECT_BLUR) &&
         backdropSnapshot != null
     val useAgslShader = liquidGlassEnabled &&
         effectiveTier == LiquidGlassRenderTier.AGSL_SHADER &&
@@ -639,15 +640,15 @@ internal fun LiquidMorphGlassSurface(
                                     snapshot = backdropSnapshot,
                                     surfaceOriginInRoot = surfaceOriginInRoot,
                                     scratch = morphMeshScratch,
-                                    magnification = 1.045f + 0.015f * energy,
-                                    meniscusRefractPx = 5.0f * densityFactor,
-                                    chromaPx = 0f,
+                                    magnification = 1.055f + 0.018f * energy,
+                                    meniscusRefractPx = 5.4f * densityFactor,
+                                    chromaPx = 0.85f * densityFactor,
                                     focusXFraction = 0.5f,
-                                    focusStrength = energy * 0.4f,
+                                    focusStrength = energy * 0.45f,
                                     motionWavePhase = p * 6.283185f,
                                     motionSpeed = energy,
                                     isCircular = false,
-                                    clipToPath = path
+                                    cornerRadiusPx = geometry.capsuleHeightPx * 0.5f
                                 )
                             }
                             drawRect(color = tintFill)

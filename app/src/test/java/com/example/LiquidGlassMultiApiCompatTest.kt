@@ -233,6 +233,17 @@ class LiquidGlassMultiApiCompatTest {
                 shaderOverride = false
             ).tier
         )
+        // API 33+ Skia/HWUI executes AGSL independently of raw EGL pbuffer renderer strings
+        assertEquals(
+            LiquidGlassRenderTier.AGSL_SHADER,
+            LiquidGlassCapabilities.detect(
+                sdkInt = 33,
+                isHardwareAccelerated = true,
+                gpuInfo = swGpu,
+                blurOverride = true,
+                shaderOverride = true
+            ).tier
+        )
     }
 
     @Test
@@ -317,6 +328,39 @@ class LiquidGlassMultiApiCompatTest {
         val sampleIdx = (midRow * (cols + 1) + leftOfCenterCol) * 2
         val baseX = (leftOfCenterCol.toFloat() / cols.toFloat()) * w
         assertTrue("Interior vertex left of center should shift left under convex magnification", verts[sampleIdx] < baseX)
+    }
+
+    @Test
+    fun `computeRefractionMeshVertices uses smooth rounded-pill SDF normals at corners`() {
+        val cols = 10
+        val rows = 4
+        val w = 320f
+        val h = 56f
+        val verts = FloatArray((cols + 1) * (rows + 1) * 2)
+        computeRefractionMeshVertices(
+            outVerts = verts,
+            cols = cols,
+            rows = rows,
+            widthPx = w,
+            heightPx = h,
+            magnification = 1.06f,
+            meniscusRefractPx = 5.0f,
+            focusXFraction = 0.5f,
+            focusStrength = 0.35f,
+            isCircular = false,
+            cornerRadiusPx = h * 0.5f
+        )
+        for (v in verts) {
+            assertTrue("Rounded-pill SDF vertex must be finite, got $v", v.isFinite())
+        }
+        // Top-left interior corner (row=1, col=1) should show smooth diagonal displacement from rounded pill SDF
+        val cIdx = (1 * (cols + 1) + 1) * 2
+        val baseX = (1f / cols) * w
+        val baseY = (1f / rows) * h
+        assertTrue(
+            "Top-left interior corner vertex should be displaced smoothly in both X and Y",
+            verts[cIdx] != baseX && verts[cIdx + 1] != baseY
+        )
     }
 
     @Test

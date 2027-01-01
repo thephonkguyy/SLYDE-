@@ -99,6 +99,7 @@ class LiquidBackdropStripCapturer(
     private var consecutiveFailures = 0
     private var versionCounter = 0
     private var lastCaptureTimeNs = 0L
+    private var nextRetryAfterNs = 0L
 
     // Single-flight guard preventing overlapping captures from corrupting shared pixel arrays
     private val captureMutex = Mutex()
@@ -127,6 +128,7 @@ class LiquidBackdropStripCapturer(
      */
     fun markNeedsRecapture() {
         lastCaptureTimeNs = 0L
+        nextRetryAfterNs = 0L
         consecutiveFailures = 0
         captureFailed = false
         pendingRecapture = true
@@ -153,18 +155,20 @@ class LiquidBackdropStripCapturer(
         force: Boolean = false,
         isMorphing: Boolean = false
     ): Boolean {
-        if (captureFailed) return false
+        val nowNs = System.nanoTime()
+        // Never permanently kill live refraction after transient emulator/startup hiccups —
+        // retry automatically on an exponential backoff (1.5s -> 3s -> 6s).
+        if (captureFailed && nowNs < nextRetryAfterNs) return false
         if (sourceLayer.isReleased || stripLayer.isReleased) return false
         if (!sourceState.isReady || sourceState.isRecording) return false
         if (sourceLayer.size.width <= 0 || sourceLayer.size.height <= 0) return false
         if (stripWidthPx < 8f || stripHeightPx < 8f) return false
         if (!sourceOriginInRoot.x.isFinite() || !sourceOriginInRoot.y.isFinite()) return false
 
-        val nowNs = System.nanoTime()
         // ~20 Hz live backdrop refresh during scroll; ~14 Hz during active 60 Hz morph so UI/GPU
         // frame pacing stays locked at 60 Hz while selection lens, mesh & highlights stay 60 Hz.
         val minIntervalNs = if (isMorphing) 72_000_000L else 48_000_000L
-        if (!force && lastCaptureTimeNs != 0L && (nowNs - lastCaptureTimeNs) < minIntervalNs) {
+        if (!force && !captureFailed && lastCaptureTimeNs != 0L && (nowNs - lastCaptureTimeNs) < minIntervalNs) {
             skippedCaptureCount++
             return false
         }
@@ -235,10 +239,11 @@ class LiquidBackdropStripCapturer(
                     scratchPixels = IntArray(pixelCount)
                     dstPixels = IntArray(pixelCount)
                 }
+                // Copy <=9,600 pixels synchronously on the UI thread so Compose's owned ImageBitmap
+                // is never read concurrently from Dispatchers.Default during the next frame.
+                capturedBitmap.getPixels(srcPixels, 0, bw, 0, 0, bw, bh)
 
                 withContext(Dispatchers.Default) {
-                    if (capturedBitmap.isRecycled) return@withContext requiredOut
-                    capturedBitmap.getPixels(srcPixels, 0, bw, 0, 0, bw, bh)
                     fastSeparableBlurArgb(
                         src = srcPixels,
                         dst = dstPixels,
@@ -269,10 +274,13 @@ class LiquidBackdropStripCapturer(
             if (outBitmap.isRecycled) return false
 
             // Swap double buffers cleanly on the UI thread
+            val wasFailed = captureFailed
             val previousFront = frontBitmap
             frontBitmap = outBitmap
             backBitmap = previousFront
             consecutiveFailures = 0
+            captureFailed = false
+            nextRetryAfterNs = 0L
             lastCaptureTimeNs = System.nanoTime()
             versionCounter++
             captureCount++
@@ -291,7 +299,7 @@ class LiquidBackdropStripCapturer(
                 version = versionCounter
             )
 
-            if (versionCounter == 1 || captureCount % 10 == 0) {
+            if (wasFailed || versionCounter == 1 || captureCount % 10 == 0) {
                 LiquidGlassDiagnostics.recordBackdropSample(
                     status = GlassBackdropStatus.SAMPLING_OK,
                     widthPx = outBitmap.width,
@@ -338,16 +346,22 @@ class LiquidBackdropStripCapturer(
             return
         }
         consecutiveFailures++
+        val backoffNs = when {
+            consecutiveFailures <= 3 -> 1_500_000_000L
+            consecutiveFailures <= 5 -> 3_000_000_000L
+            else -> 6_000_000_000L
+        }
         if (consecutiveFailures == 1) {
-            Log.w(OPTICS_LOG_TAG, "Android <=11 backdrop optics: $reason (attempt $consecutiveFailures)", err)
+            Log.w(OPTICS_LOG_TAG, "Backdrop optics: $reason (attempt $consecutiveFailures)", err)
             LiquidGlassDiagnostics.recordRuntimeError("stripCapture", err)
         }
         if (consecutiveFailures >= 3) {
             captureFailed = true
-            Log.w(OPTICS_LOG_TAG, "Android <=11 backdrop optics switched to CANVAS_OPTICAL fallback after repeated failures")
+            nextRetryAfterNs = System.nanoTime() + backoffNs
+            Log.w(OPTICS_LOG_TAG, "Backdrop optics entering timed retry backoff (${backoffNs / 1_000_000L}ms) after failure: $reason")
             LiquidGlassDiagnostics.recordBackdropSample(
                 status = GlassBackdropStatus.FAILED,
-                error = "$reason (after 3 attempts)"
+                error = "$reason (retrying automatically)"
             )
         }
     }
@@ -357,6 +371,7 @@ class LiquidBackdropStripCapturer(
         captureFailed = false
         consecutiveFailures = 0
         lastCaptureTimeNs = 0L
+        nextRetryAfterNs = 0L
         pendingRecapture = false
         frontBitmap = null
         backBitmap = null
@@ -502,7 +517,8 @@ internal fun computeRefractionMeshVertices(
     focusStrength: Float = 0.0f,
     motionWavePhase: Float = 0f,
     motionSpeed: Float = 0f,
-    isCircular: Boolean = false
+    isCircular: Boolean = false,
+    cornerRadiusPx: Float = 0f
 ) {
     val safeCols = cols.coerceAtLeast(2)
     val safeRows = rows.coerceAtLeast(2)
@@ -513,12 +529,19 @@ internal fun computeRefractionMeshVertices(
     val halfH = heightPx * 0.5f
     val invHalfW = 1f / max(halfW, 1f)
     val invHalfH = 1f / max(halfH, 1f)
+    val minHalf = min(halfW, halfH)
+    val sdfRadius = if (isCircular) minHalf else cornerRadiusPx.coerceIn(0f, minHalf).let {
+        if (it > 0.5f) it else minHalf
+    }
+    val innerBoxX = max(halfW - sdfRadius, 0f)
+    val innerBoxY = max(halfH - sdfRadius, 0f)
     val focusX = widthPx * focusXFraction.coerceIn(0f, 1f)
     val magDelta = (magnification - 1f).coerceIn(0f, 0.25f)
-    val safeRefract = meniscusRefractPx.coerceIn(0f, min(halfW, halfH) * 0.45f)
+    val safeRefract = meniscusRefractPx.coerceIn(0f, minHalf * 0.45f)
     val safeSpeed = motionSpeed.coerceIn(0f, 1f)
     val invFocusX = 1f / max(halfH * 1.45f, 1f)
     val invFocusY = 1f / max(halfH * 1.15f, 1f)
+    val rimBand = max(minHalf * 0.42f, 2f)
 
     // Small outward bleed keeps outer clip edges 100% covered during inward/outward lens bending
     val edgeBleed = max(safeRefract * 0.65f, 2f)
@@ -529,14 +552,16 @@ internal fun computeRefractionMeshVertices(
     for (r in 0..safeRows) {
         val v = r * invRows
         val baseY = v * heightPx
-        val ny = (baseY - halfH) * invHalfH
+        val py = baseY - halfH
+        val ny = py * invHalfH
         val nySq = ny * ny
         val isOuterY = r == 0 || r == safeRows
 
         for (c in 0..safeCols) {
             val u = c * invCols
             val baseX = u * widthPx
-            val nx = (baseX - halfW) * invHalfW
+            val px = baseX - halfW
+            val nx = px * invHalfW
 
             if (isOuterY || c == 0 || c == safeCols) {
                 // Push outer perimeter outward cleanly so clipping never exposes empty corners
@@ -553,35 +578,53 @@ internal fun computeRefractionMeshVertices(
             } else {
                 val radial = sqrt(nx * nx + nySq).coerceIn(0f, 1.5f)
                 val centerMag = magDelta * (1f - (radial * 0.42f).coerceAtMost(0.85f))
-                var dx = (baseX - halfW) * centerMag
-                var dy = (baseY - halfH) * centerMag
+                var dx = px * centerMag
+                var dy = py * centerMag
 
                 if (focusStrength > 0.01f) {
                     val fdx = baseX - focusX
-                    val fdy = baseY - halfH
+                    val fdy = py
                     val fNormX = fdx * invFocusX
                     val fNormY = fdy * invFocusY
-                    val fField = exp(-(fNormX * fNormX + fNormY * fNormY)) * focusStrength * 0.045f
+                    val fField = exp(-(fNormX * fNormX + fNormY * fNormY)) * focusStrength * 0.048f
                     dx += fdx * fField
                     dy += fdy * fField
                 }
 
-                val minEdge = if (isCircular) {
-                    (1f - radial).coerceIn(0f, 1f)
+                // True rounded-rectangle / pill SDF distance + outward unit normal so water-drop
+                // meniscus refraction wraps seamlessly around all four curved corners.
+                val qx = abs(px) - innerBoxX
+                val qy = abs(py) - innerBoxY
+                val oqx = max(qx, 0f)
+                val oqy = max(qy, 0f)
+                val qLen = sqrt(oqx * oqx + oqy * oqy)
+                val sdfDist = qLen + min(max(qx, qy), 0f) - sdfRadius
+                val distIn = max(-sdfDist, 0f)
+                val rawNormX: Float
+                val rawNormY: Float
+                if (qLen > 0.0001f) {
+                    rawNormX = oqx / qLen
+                    rawNormY = oqy / qLen
+                } else if (qx > qy) {
+                    rawNormX = 1f
+                    rawNormY = 0f
                 } else {
-                    min(1f - abs(nx), 1f - abs(ny)).coerceIn(0f, 1f)
+                    rawNormX = 0f
+                    rawNormY = 1f
                 }
-                val edgeBand = 1f - (minEdge / 0.42f).coerceIn(0f, 1f)
+                val normX = if (px < 0f) -rawNormX else rawNormX
+                val normY = if (py < 0f) -rawNormY else rawNormY
+
+                val edgeBand = 1f - (distIn / rimBand).coerceIn(0f, 1f)
                 val meniscusWeight = edgeBand * edgeBand
-                val len = max(radial, 0.0001f)
                 val wave = if (safeSpeed > 0.02f) {
-                    1f + 0.25f * safeSpeed * sin(u * 6.283185f + motionWavePhase)
+                    1f + 0.28f * safeSpeed * sin(u * 6.283185f + motionWavePhase)
                 } else {
                     1f
                 }
-                val disp = safeRefract * meniscusWeight * wave / len
-                dx += nx * disp
-                dy += ny * disp
+                val disp = safeRefract * meniscusWeight * wave
+                dx += normX * disp
+                dy += normY * disp
 
                 outVerts[idx++] = (baseX + dx).let { if (it.isFinite()) it else baseX }
                 outVerts[idx++] = (baseY + dy).let { if (it.isFinite()) it else baseY }
@@ -614,6 +657,7 @@ internal class BitmapMeshOpticsScratch(
     private var lastPhase = -1f
     private var lastSpeed = -1f
     private var lastIsCircular = false
+    private var lastCornerRadius = -1f
 
     internal var vertexRecomputeCount: Int = 0
         private set
@@ -627,7 +671,8 @@ internal class BitmapMeshOpticsScratch(
         focusStrength: Float,
         motionWavePhase: Float,
         motionSpeed: Float,
-        isCircular: Boolean
+        isCircular: Boolean,
+        cornerRadiusPx: Float = 0f
     ) {
         val dirty = !hasCachedVerts ||
             abs(widthPx - lastW) > 0.25f ||
@@ -638,7 +683,8 @@ internal class BitmapMeshOpticsScratch(
             abs(focusStrength - lastFocusStrength) > 0.008f ||
             abs(motionSpeed - lastSpeed) > 0.008f ||
             (motionSpeed > 0.02f && abs(motionWavePhase - lastPhase) > 0.01f) ||
-            isCircular != lastIsCircular
+            isCircular != lastIsCircular ||
+            abs(cornerRadiusPx - lastCornerRadius) > 0.5f
         if (!dirty) return
 
         computeRefractionMeshVertices(
@@ -653,7 +699,8 @@ internal class BitmapMeshOpticsScratch(
             focusStrength = focusStrength,
             motionWavePhase = motionWavePhase,
             motionSpeed = motionSpeed,
-            isCircular = isCircular
+            isCircular = isCircular,
+            cornerRadiusPx = cornerRadiusPx
         )
         hasCachedVerts = true
         lastW = widthPx
@@ -665,6 +712,7 @@ internal class BitmapMeshOpticsScratch(
         lastPhase = motionWavePhase
         lastSpeed = motionSpeed
         lastIsCircular = isCircular
+        lastCornerRadius = cornerRadiusPx
         vertexRecomputeCount++
     }
 
@@ -744,10 +792,10 @@ internal class BitmapMeshOpticsScratch(
 
 /**
  * Draws a real cropped, Gaussian-blurred, optically magnified & meniscus-refracted region of
- * [snapshot] directly onto the current Compose [DrawScope] using a single GPU-accelerated
- * `Canvas.drawBitmapMesh()` pass (zero `clipOutPath` stencil masks, zero `ColorMatrix` passes).
- * Crisp cyan/warm spectral edge dispersion is layered cleanly above the glass tint by
- * `drawLiquidGlassPerimeterFallback` / `drawSelectionDiscRimOverlay`.
+ * [snapshot] directly onto the current Compose [DrawScope] using GPU-accelerated
+ * `Canvas.drawBitmapMesh()` with curved rounded-pill SDF corner normals.
+ * When [chromaPx] > 0.25f, layers a lightweight radial edge-only chromatic dispersion whisper
+ * matching the displaced meniscus contour without expensive full-buffer `ColorMatrix` passes.
  */
 internal fun DrawScope.drawRefractedBackdropMesh(
     snapshot: LiquidBackdropSnapshot,
@@ -799,7 +847,8 @@ internal fun DrawScope.drawRefractedBackdropMesh(
         focusStrength = focusStrength,
         motionWavePhase = motionWavePhase,
         motionSpeed = motionSpeed,
-        isCircular = isCircular
+        isCircular = isCircular,
+        cornerRadiusPx = cornerRadiusPx
     )
 
     scratch.paint.alpha = (alpha.coerceIn(0f, 1f) * 255f).roundToInt()
@@ -815,6 +864,21 @@ internal fun DrawScope.drawRefractedBackdropMesh(
             0,
             scratch.paint
         )
+        // Subtle edge-shifted chromatic prism sheen along the curved meniscus when requested
+        if (chromaPx > 0.25f) {
+            val shift = chromaPx.coerceAtMost(3.2f)
+            val savedAlpha = scratch.paint.alpha
+            scratch.paint.alpha = (savedAlpha * 0.14f).roundToInt().coerceAtLeast(8)
+            canvas.save()
+            canvas.translate(-shift, 0f)
+            canvas.drawBitmapMesh(cropped, scratch.cols, scratch.rows, scratch.verts, 0, null, 0, scratch.paint)
+            canvas.restore()
+            canvas.save()
+            canvas.translate(shift, 0f)
+            canvas.drawBitmapMesh(cropped, scratch.cols, scratch.rows, scratch.verts, 0, null, 0, scratch.paint)
+            canvas.restore()
+            scratch.paint.alpha = savedAlpha
+        }
     }
 
     if (clipToPath != null) {

@@ -100,6 +100,7 @@ import com.example.model.FileItem
 import com.example.ui.components.AmbientBackdrop
 import com.example.ui.components.GlassCard
 import com.example.ui.components.SlydeVerticalScrollbar
+import com.example.ui.components.SyldeMediaSlider
 import com.example.ui.components.slydeListItemMotion
 import com.example.ui.theme.AccentDanger
 import com.example.ui.theme.LocalGlassTokens
@@ -194,6 +195,8 @@ fun AudioMiniPlayerBar(
             }
             LinearProgressIndicator(
                 progress = { progress },
+                gapSize = 0.dp,
+                drawStopIndicator = {},
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.dp)
@@ -408,9 +411,10 @@ fun UniversalAudioPlayerScreen(
 
             // Seek bar
             val safeDuration = state.durationMillis.coerceAtLeast(1L)
-            Slider(
+            SyldeMediaSlider(
                 value = (state.positionMillis.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f),
                 onValueChange = { frac -> onSeekTo((frac * safeDuration).toLong()) },
+                inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
                 modifier = Modifier.fillMaxWidth().testTag("audio_seek_slider")
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

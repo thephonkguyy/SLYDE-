@@ -2,9 +2,11 @@ package com.example.data.media
 
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.AudioDeviceInfo
 import android.os.Build
 import android.os.Bundle
+import java.io.ByteArrayOutputStream
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -75,8 +77,17 @@ class AudioPlaybackManager(
     private var progressJob: Job? = null
     private var pendingStartAction: ((Player) -> Unit)? = null
 
+    init {
+        MediaPlaybackCoordinator.registerAudioPauseHandler {
+            controller?.pause()
+        }
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                MediaPlaybackCoordinator.claimOwnership(MediaPlaybackCoordinator.Owner.AUDIO)
+            }
             _state.update { it.copy(isPlaying = isPlaying) }
             syncPositionSnapshot()
             updateProgressPollingState()
@@ -211,6 +222,7 @@ class AudioPlaybackManager(
         }
         refreshMetadataForCurrent()
 
+        MediaPlaybackCoordinator.claimOwnership(MediaPlaybackCoordinator.Owner.AUDIO)
         scope.launch {
             val savedPos = if (resumeIfSaved) onLoadSavedPosition(targetTrack.uri.toString()) else 0L
             ensureController { p ->
@@ -352,6 +364,7 @@ class AudioPlaybackManager(
         }
         controller?.stop()
         controller?.clearMediaItems()
+        MediaPlaybackCoordinator.releaseOwnership(MediaPlaybackCoordinator.Owner.AUDIO)
         _state.value = AudioPlayerUiState()
     }
 
@@ -372,8 +385,51 @@ class AudioPlaybackManager(
             val meta = AudioMetadataExtractor.extract(appContext, track.uri, track.name)
             if (_state.value.currentTrack?.uri == track.uri) {
                 _state.update { it.copy(currentMetadata = meta) }
+                pushMetadataToActiveSession(track, meta)
                 syncTechnicalInfo()
             }
+        }
+    }
+
+    private fun pushMetadataToActiveSession(track: FileItem, meta: AudioTrackMetadata) {
+        val p = controller ?: return
+        val idx = p.currentMediaItemIndex
+        val current = p.currentMediaItem ?: return
+        if (current.mediaId != track.uri.toString()) return
+        val isVaultTemp = track.path?.contains("sylde_vault_tmp") == true ||
+            track.uri.toString().contains("sylde_vault_tmp")
+        if (isVaultTemp) return
+
+        val artBytes = meta.artwork?.let { bmp ->
+            runCatching {
+                val maxSide = 512
+                val scaled = if (maxOf(bmp.width, bmp.height) > maxSide) {
+                    val ratio = maxSide.toFloat() / maxOf(bmp.width, bmp.height).toFloat()
+                    Bitmap.createScaledBitmap(
+                        bmp,
+                        (bmp.width * ratio).toInt().coerceAtLeast(1),
+                        (bmp.height * ratio).toInt().coerceAtLeast(1),
+                        true
+                    )
+                } else bmp
+                val baos = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+                if (scaled !== bmp) scaled.recycle()
+                baos.toByteArray()
+            }.getOrNull()
+        }
+
+        val updatedMeta = current.mediaMetadata.buildUpon()
+            .setTitle(meta.title)
+            .apply {
+                meta.artist?.let { setArtist(it) }
+                meta.album?.let { setAlbumTitle(it) }
+                artBytes?.let { setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
+            }
+            .build()
+        val updatedItem = current.buildUpon().setMediaMetadata(updatedMeta).build()
+        runCatching {
+            p.replaceMediaItem(idx, updatedItem)
         }
     }
 

@@ -115,6 +115,7 @@ import coil.size.Precision
 import com.example.data.installer.PackageInstallState
 import com.example.data.media.MediaDecoderModule
 import com.example.data.storage.FileSystemRepository
+import com.example.ui.components.SyldeMediaSlider
 import com.example.model.AppSettings
 import com.example.model.FileFormatUtils
 import com.example.model.FileItem
@@ -917,7 +918,7 @@ private fun InstantAudioPlayerView(item: FileItem) {
                     textAlign = TextAlign.Center
                 )
             } else {
-                Slider(
+                SyldeMediaSlider(
                     value = (positionMs.toFloat() / durationMs.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f),
                     onValueChange = { frac ->
                         val target = (frac * durationMs).toLong()
