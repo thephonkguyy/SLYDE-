@@ -747,7 +747,7 @@ private fun SelectionLensDisc(
 ) {
     val density = LocalDensity.current
     var discSize by remember { mutableStateOf(IntSize.Zero) }
-    val discMeshScratch = remember { BitmapMeshOpticsScratch(cols = 10, rows = 8) }
+    val discMeshScratch = remember { BitmapMeshOpticsScratch(cols = 8, rows = 6) }
 
     val supportsLiveBackdrop = backdropLayer != null &&
         (effectiveTier == LiquidGlassRenderTier.AGSL_SHADER ||
@@ -996,7 +996,7 @@ private fun SelectionLensDisc(
                                 scratch = discMeshScratch,
                                 magnification = 1.095f,
                                 meniscusRefractPx = with(density) { 5.5.dp.toPx() }.safeFinite(5.5f),
-                                chromaPx = with(density) { 1.4.dp.toPx() }.safeFinite(1.4f),
+                                chromaPx = 0f,
                                 focusXFraction = 0.5f,
                                 focusStrength = if (isDirectDragging) 0.90f else 0.45f,
                                 motionSpeed = motionSpeedProvider().safeFinite(0f).coerceIn(0f, 1f),
@@ -1183,8 +1183,8 @@ private fun LiquidGlassBackdropLayer(
     var hasSurfacePositioned by remember { mutableStateOf(false) }
     val meshScratch = remember(isCircularDroplet) {
         BitmapMeshOpticsScratch(
-            cols = if (isCircularDroplet) 10 else 14,
-            rows = if (isCircularDroplet) 8 else 6
+            cols = if (isCircularDroplet) 8 else 10,
+            rows = if (isCircularDroplet) 6 else 4
         )
     }
 
@@ -1359,7 +1359,7 @@ private fun LiquidGlassBackdropLayer(
                             scratch = meshScratch,
                             magnification = if (isCircularDroplet) 1.055f else 1.045f,
                             meniscusRefractPx = with(density) { (if (isCircularDroplet) 4.8.dp else 4.5.dp).toPx() }.safeFinite(4.5f),
-                            chromaPx = with(density) { 1.3.dp.toPx() }.safeFinite(1.3f),
+                            chromaPx = 0f,
                             focusXFraction = focusFrac,
                             focusStrength = quantizedLens.focusMagStrength.coerceIn(0f, 1f),
                             isCircular = isCircularDroplet,
@@ -1781,13 +1781,28 @@ fun FloatingCapsuleNavigationBar(
     val rowCapturePaddingPx = with(density) { 12.dp.toPx() }
     val layoutDirection = LocalLayoutDirection.current
     val stripLifecycleOwner = LocalLifecycleOwner.current
+    val latestRowOriginInRoot by rememberUpdatedState(rowOriginInRoot)
+    val latestRowSize by rememberUpdatedState(rowSize)
+    val latestIsMorphing by rememberUpdatedState(isMorphing)
+    val latestDensity by rememberUpdatedState(density)
+    val latestLayoutDirection by rememberUpdatedState(layoutDirection)
+    val latestBackdropOriginProvider by rememberUpdatedState(backdropOriginInRoot)
+    var stripResumeTick by remember { mutableIntStateOf(0) }
+
     DisposableEffect(stripCapturer, liquidGlassEnabled, stripLifecycleOwner) {
         if (!liquidGlassEnabled) {
             stripCapturer.reset()
         }
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                stripCapturer.reset()
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    // Retain last valid backdrop snapshot across background/resume to avoid dark flashes
+                    stripCapturer.markNeedsRecapture()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    stripResumeTick++
+                }
+                else -> Unit
             }
         }
         stripLifecycleOwner.lifecycle.addObserver(observer)
@@ -1796,55 +1811,63 @@ fun FloatingCapsuleNavigationBar(
             stripCapturer.reset()
         }
     }
+
     LaunchedEffect(
         liquidGlassEnabled,
         effectiveTier,
         effectiveBackdropLayer,
         backdropState,
         stripLayer,
-        rowOriginInRoot,
-        rowSize,
-        density,
-        layoutDirection
+        stripResumeTick
     ) {
         if (!liquidGlassEnabled ||
             effectiveTier != LiquidGlassRenderTier.BITMAP_OPTICS_BACKDROP ||
             effectiveBackdropLayer == null ||
             backdropState == null ||
-            stripLayer == null ||
-            rowSize.width <= 0 ||
-            rowSize.height <= 0
+            stripLayer == null
         ) {
             return@LaunchedEffect
         }
-        val captureNow: suspend (Boolean) -> Unit = { force ->
-            val srcOrigin = backdropOriginInRoot?.invoke() ?: Offset.Zero
-            if (srcOrigin.isSpecified) {
+        val captureNow: suspend (Boolean) -> Boolean = { force ->
+            val curSize = latestRowSize
+            val curOrigin = latestRowOriginInRoot
+            val srcOrigin = latestBackdropOriginProvider?.invoke() ?: Offset.Zero
+            if (curSize.width > 0 && curSize.height > 0 && srcOrigin.isSpecified) {
                 stripCapturer.captureStripIfNeeded(
                     sourceLayer = effectiveBackdropLayer,
                     sourceState = backdropState,
                     sourceOriginInRoot = srcOrigin,
                     stripLayer = stripLayer,
-                    stripTopInRoot = rowOriginInRoot.y - rowCapturePaddingPx,
-                    stripLeftInRoot = rowOriginInRoot.x - rowCapturePaddingPx,
-                    stripWidthPx = rowSize.width + rowCapturePaddingPx * 2f,
-                    stripHeightPx = rowSize.height + rowCapturePaddingPx * 2f,
-                    density = density,
-                    layoutDirection = layoutDirection,
-                    force = force
+                    stripTopInRoot = curOrigin.y - rowCapturePaddingPx,
+                    stripLeftInRoot = curOrigin.x - rowCapturePaddingPx,
+                    stripWidthPx = curSize.width + rowCapturePaddingPx * 2f,
+                    stripHeightPx = curSize.height + rowCapturePaddingPx * 2f,
+                    density = latestDensity,
+                    layoutDirection = latestLayoutDirection,
+                    force = force,
+                    isMorphing = latestIsMorphing
                 )
+            } else {
+                false
             }
         }
-        if (backdropState.isReady) {
+        if (backdropState.isReady && latestRowSize.width > 0) {
             captureNow(true)
         }
+        // Single-flight coalesced capture loop: never cancels an in-flight readback/blur job,
+        // and schedules one trailing settle capture after updates pause.
         var trailingJob: Job? = null
         backdropState.contentUpdatedFlow.collect {
             captureNow(false)
-            trailingJob?.cancel()
-            trailingJob = launch {
-                delay(32L)
-                captureNow(false)
+            if (trailingJob?.isActive != true) {
+                trailingJob = launch {
+                    delay(96L)
+                    captureNow(true)
+                    if (stripCapturer.consumePendingRecapture()) {
+                        delay(48L)
+                        captureNow(true)
+                    }
+                }
             }
         }
     }
@@ -1912,12 +1935,16 @@ fun FloatingCapsuleNavigationBar(
                     }
                 }
                 .onSizeChanged { sz ->
+                    val wasEmpty = rowSize.width <= 0 || rowSize.height <= 0
                     if (rowSize != sz) {
                         rowSize = sz
                     }
                     val w = sz.width.toFloat()
                     if (w > 0f && measuredRowWidthPx != w) {
                         measuredRowWidthPx = w
+                    }
+                    if (wasEmpty && sz.width > 0 && sz.height > 0 && stripCapturer.snapshot == null) {
+                        backdropState?.notifyContentUpdated()
                     }
                 }
         ) {

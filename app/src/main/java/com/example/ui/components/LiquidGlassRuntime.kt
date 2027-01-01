@@ -220,7 +220,11 @@ data class LiquidGlassDiagnosticSnapshot(
     val measuredFps: Float? = null,
     val avgFrameMs: Float? = null,
     val p95FrameMs: Float? = null,
-    val frameSampleCount: Int = 0
+    val frameSampleCount: Int = 0,
+    val stripCaptureCount: Int = 0,
+    val stripCancelledCount: Int = 0,
+    val stripLastCaptureMs: Float? = null,
+    val stripAvgCaptureMs: Float? = null
 ) {
     fun formatReport(): String {
         val sb = StringBuilder(512)
@@ -252,6 +256,14 @@ data class LiquidGlassDiagnosticSnapshot(
             sb.appendLine("Measured Pacing ($frameSampleCount frames): ${"%.1f".format(measuredFps)} FPS | avg ${"%.2f".format(avgFrameMs)} ms | p95 ${"%.2f".format(p95FrameMs)} ms")
         } else {
             sb.appendLine("Measured Pacing: Not measured yet (open/interact with Liquid Glass nav to sample frames)")
+        }
+        if (stripCaptureCount > 0 || stripCancelledCount > 0) {
+            val timing = if (stripAvgCaptureMs != null && stripLastCaptureMs != null) {
+                "last ${"%.2f".format(stripLastCaptureMs)} ms | avg ${"%.2f".format(stripAvgCaptureMs)} ms"
+            } else {
+                "unmeasured"
+            }
+            sb.appendLine("Strip Captures: $stripCaptureCount ok | $stripCancelledCount cancelled | $timing")
         }
         return sb.toString().trimEnd()
     }
@@ -433,6 +445,22 @@ object LiquidGlassDiagnostics {
                 avgFrameMs = avgFrameMs,
                 p95FrameMs = p95FrameMs,
                 frameSampleCount = sampleCount
+            )
+        }
+    }
+
+    fun recordStripCaptureStats(
+        captureCount: Int,
+        cancelledCount: Int,
+        lastDurationMs: Float?,
+        avgDurationMs: Float?
+    ) {
+        _state.update {
+            it.copy(
+                stripCaptureCount = captureCount,
+                stripCancelledCount = cancelledCount,
+                stripLastCaptureMs = lastDurationMs,
+                stripAvgCaptureMs = avgDurationMs
             )
         }
     }

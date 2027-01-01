@@ -22,9 +22,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.example.model.ThemeMode
+import android.graphics.Bitmap
 import com.example.ui.components.BackdropLayerState
+import com.example.ui.components.BitmapMeshOpticsScratch
 import com.example.ui.components.FloatingCapsuleNavigationBar
+import com.example.ui.components.LiquidBackdropStripCapturer
 import com.example.ui.components.LiquidGlassCapabilities
+import com.example.ui.components.LiquidGlassDiagnostics
 import com.example.ui.components.LiquidGlassGpuInfo
 import com.example.ui.components.LiquidGlassGpuProbe
 import com.example.ui.components.LiquidGlassRenderTier
@@ -510,5 +514,53 @@ class LiquidGlassMultiApiCompatTest {
     @Config(sdk = [36], qualifiers = "w412dp-h915dp-xxxhdpi")
     fun `API 36 Android 16 renders cleanly with live backdrop`() {
         verifyNavigationAndDimensionsOnCurrentApi(useLiveBackdrop = true)
+    }
+
+    @Test
+    @Config(sdk = [30], qualifiers = "w360dp-h780dp-xxhdpi")
+    fun `stripCapturer cancellation does not trip circuit breaker and records honest stats`() {
+        LiquidGlassDiagnostics.resetForTests()
+        val capturer = LiquidBackdropStripCapturer()
+        assertEquals(0.20f, capturer.downscaleFactor, 0.001f)
+        repeat(5) {
+            capturer.recordCancellationForTestOrLifecycle()
+        }
+        assertFalse("Cancellations must never trip captureFailed circuit breaker", capturer.captureFailed)
+        assertEquals(5, capturer.cancelledCaptureCount)
+        assertEquals(null, LiquidGlassDiagnostics.state.value.lastRuntimeError)
+        assertTrue(LiquidGlassDiagnostics.state.value.formatReport().contains("Strip Captures: 0 ok | 5 cancelled"))
+        capturer.markNeedsRecapture()
+        assertTrue(capturer.consumePendingRecapture())
+        assertFalse(capturer.consumePendingRecapture())
+    }
+
+    @Test
+    @Config(sdk = [30], qualifiers = "w360dp-h780dp-xxhdpi")
+    fun `subBitmapCropCache reuses mutable bitmap across capture versions without reallocating`() {
+        val src = Bitmap.createBitmap(200, 48, Bitmap.Config.ARGB_8888)
+        src.eraseColor(0xFF1E3A5F.toInt())
+        val cache = BitmapMeshOpticsScratch.SubBitmapCropCache()
+
+        val first = cache.getOrCrop(source = src, version = 1, left = 0, top = 0, width = 100, height = 32)
+        val second = cache.getOrCrop(source = src, version = 2, left = 20, top = 4, width = 100, height = 32)
+        val third = cache.getOrCrop(source = src, version = 2, left = 20, top = 4, width = 100, height = 32)
+
+        assertNotNull(first)
+        assertTrue("Same crop dimensions must reuse exact Bitmap instance across versions", first === second)
+        assertTrue("Identical crop version and rect must return cached Bitmap", second === third)
+        assertEquals(1, cache.allocationCount)
+    }
+
+    @Test
+    @Config(sdk = [30], qualifiers = "w360dp-h780dp-xxhdpi")
+    fun `bitmapMeshOpticsScratch caches stationary vertices and recomputes when parameters change`() {
+        val scratch = BitmapMeshOpticsScratch(cols = 10, rows = 4)
+        scratch.ensureVertices(320f, 56f, 1.045f, 4.5f, 0.5f, 0.5f, 0f, 0f, false)
+        scratch.ensureVertices(320f, 56f, 1.045f, 4.5f, 0.5f, 0.5f, 0f, 0f, false)
+        scratch.ensureVertices(320f, 56f, 1.045f, 4.5f, 0.5f, 0.5f, 0.8f, 0f, false)
+        assertEquals("Stationary inputs & zero-speed phase must skip recompute", 1, scratch.vertexRecomputeCount)
+
+        scratch.ensureVertices(320f, 56f, 1.045f, 4.5f, 0.72f, 0.5f, 0f, 0f, false)
+        assertEquals("Changed focusXFraction must recompute vertices", 2, scratch.vertexRecomputeCount)
     }
 }

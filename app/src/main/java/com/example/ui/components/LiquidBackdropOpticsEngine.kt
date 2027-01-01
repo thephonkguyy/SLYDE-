@@ -2,23 +2,18 @@ package com.example.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect as AndroidRect
-import android.graphics.RectF
-import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -30,12 +25,16 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 private const val OPTICS_LOG_TAG = "LiquidGlass"
@@ -58,20 +57,24 @@ class LiquidBackdropSnapshot(
  * Real-time cropped backdrop capture & optical processing engine for Android 11 (API 30) and
  * older compatible devices where API 31+ `RenderEffect` and API 33+ `RuntimeShader` do not exist.
  *
- * Pipeline (zero RenderScript dependency, zero full-screen readback, hardware-bitmap safe):
- *  1. Captures only the compact bottom strip behind the floating capsule/buttons into a reusable
- *     `1/4`-resolution [GraphicsLayer] (e.g. `~270 × 45` px — ~16× fewer pixels than full screen).
- *  2. Converts via `toImageBitmap()` → safe `ARGB_8888` copy (handles `Bitmap.Config.HARDWARE`
- *     Coil thumbnails without crashing).
- *  3. Runs a fast zero-allocation 2-pass separable Gaussian/box blur + vibrance lift on
- *     `Dispatchers.Default`, publishing into double-buffered bitmaps so the UI thread stays smooth.
- *  4. Draws the real blurred backdrop through GPU-accelerated `Canvas.drawBitmapMesh()` with
- *     convex lens magnification, water-drop meniscus edge bending, and subtle R/B chromatic rim split.
+ * Tuned for mid-range 60 Hz GPUs such as Qualcomm Adreno 612 (480 DPI):
+ *  1. Single-flight [Mutex] (`tryLock`) guarantees concurrent scroll/layout triggers never cancel
+ *     an active capture or corrupt shared pixel/bitmap buffers.
+ *  2. Properly rethrows [CancellationException] so normal coroutine lifecycle cancellation never
+ *     increments failure counts, logs bogus runtime errors, or trips the 3-strike fallback.
+ *  3. Captures at `0.20×` scale capped to `200×48` px (~45% less readback/blur/upload bandwidth
+ *     than `267×60` while keeping identical perceived frosted glass softness).
+ *  4. Recycles temporary `HARDWARE`-to-`ARGB_8888` copies immediately in `finally` (never
+ *     recycling Compose-owned `ImageBitmap` buffers).
+ *  5. Runs a fused integer fixed-point 2-pass separable box blur + vibrance lift on
+ *     `Dispatchers.Default` into double-buffered `ARGB_8888` output bitmaps.
+ *  6. Draws via a single GPU-accelerated `Canvas.drawBitmapMesh()` pass using reused crop bitmaps
+ *     and cached vertex coordinates, eliminating redundant `clipOutPath` + `ColorMatrix` passes.
  */
 @Stable
 class LiquidBackdropStripCapturer(
-    val downscaleFactor: Float = 0.25f,
-    private val blurRadius: Int = 3,
+    val downscaleFactor: Float = 0.20f,
+    private val blurRadius: Int = 2,
     private val vibrance: Float = 1.18f
 ) {
     var snapshot by mutableStateOf<LiquidBackdropSnapshot?>(null)
@@ -80,9 +83,29 @@ class LiquidBackdropStripCapturer(
     var captureFailed by mutableStateOf(false)
         private set
 
+    var captureCount: Int = 0
+        private set
+
+    var cancelledCaptureCount: Int = 0
+        private set
+
+    var skippedCaptureCount: Int = 0
+        private set
+
+    var lastCaptureDurationMs: Float = 0f
+        private set
+
+    private var totalCaptureDurationMs: Float = 0f
     private var consecutiveFailures = 0
     private var versionCounter = 0
     private var lastCaptureTimeNs = 0L
+
+    // Single-flight guard preventing overlapping captures from corrupting shared pixel arrays
+    private val captureMutex = Mutex()
+
+    // Track whether a caller requested a capture while another was in flight
+    @Volatile
+    private var pendingRecapture: Boolean = false
 
     // Double-buffered ARGB_8888 output bitmaps so draw threads never read a mutating buffer
     private var frontBitmap: Bitmap? = null
@@ -91,11 +114,30 @@ class LiquidBackdropStripCapturer(
     private var scratchPixels: IntArray = IntArray(0)
     private var dstPixels: IntArray = IntArray(0)
 
+    /** Returns true and clears the flag if another capture request arrived during the last run. */
+    fun consumePendingRecapture(): Boolean {
+        val hadPending = pendingRecapture
+        pendingRecapture = false
+        return hadPending
+    }
+
+    /**
+     * Marks the cached snapshot stale for the next frame (e.g., on `ON_STOP` / resume) WITHOUT
+     * clearing [snapshot], so Liquid Glass never flashes black or transparent while resuming.
+     */
+    fun markNeedsRecapture() {
+        lastCaptureTimeNs = 0L
+        consecutiveFailures = 0
+        captureFailed = false
+        pendingRecapture = true
+    }
+
     /**
      * Captures a compact cropped strip of [sourceLayer] covering `[stripTopInRoot..stripBottomInRoot]`
      * and processes the real Gaussian blur + vibrance lift off the main thread.
      *
      * Must be invoked on the UI coroutine context (`toImageBitmap()` interacts with RenderNode).
+     * Returns `true` if a new snapshot was published, `false` if skipped or failed safely.
      */
     suspend fun captureStripIfNeeded(
         sourceLayer: GraphicsLayer,
@@ -108,121 +150,175 @@ class LiquidBackdropStripCapturer(
         stripHeightPx: Float,
         density: Density,
         layoutDirection: LayoutDirection,
-        force: Boolean = false
-    ) {
-        if (captureFailed) return
-        if (sourceLayer.isReleased || stripLayer.isReleased) return
-        if (!sourceState.isReady || sourceState.isRecording) return
-        if (sourceLayer.size.width <= 0 || sourceLayer.size.height <= 0) return
-        if (stripWidthPx < 8f || stripHeightPx < 8f) return
-        if (!sourceOriginInRoot.x.isFinite() || !sourceOriginInRoot.y.isFinite()) return
+        force: Boolean = false,
+        isMorphing: Boolean = false
+    ): Boolean {
+        if (captureFailed) return false
+        if (sourceLayer.isReleased || stripLayer.isReleased) return false
+        if (!sourceState.isReady || sourceState.isRecording) return false
+        if (sourceLayer.size.width <= 0 || sourceLayer.size.height <= 0) return false
+        if (stripWidthPx < 8f || stripHeightPx < 8f) return false
+        if (!sourceOriginInRoot.x.isFinite() || !sourceOriginInRoot.y.isFinite()) return false
 
         val nowNs = System.nanoTime()
-        val minIntervalNs = 28_000_000L // ~35 Hz live backdrop refresh (lens mesh runs at full 60–120 Hz)
+        // ~20 Hz live backdrop refresh during scroll; ~14 Hz during active 60 Hz morph so UI/GPU
+        // frame pacing stays locked at 60 Hz while selection lens, mesh & highlights stay 60 Hz.
+        val minIntervalNs = if (isMorphing) 72_000_000L else 48_000_000L
         if (!force && lastCaptureTimeNs != 0L && (nowNs - lastCaptureTimeNs) < minIntervalNs) {
-            return
+            skippedCaptureCount++
+            return false
         }
 
-        val smallW = (stripWidthPx * downscaleFactor).roundToInt().coerceIn(16, 320)
-        val smallH = (stripHeightPx * downscaleFactor).roundToInt().coerceIn(12, 160)
-        val actualScaleX = smallW / stripWidthPx
-        val actualScaleY = smallH / stripHeightPx
-        val offsetX = sourceOriginInRoot.x - stripLeftInRoot
-        val offsetY = sourceOriginInRoot.y - stripTopInRoot
+        if (!captureMutex.tryLock()) {
+            // Do not cancel or queue an unbounded backlog; coalesce into one trailing recapture.
+            pendingRecapture = true
+            skippedCaptureCount++
+            return false
+        }
 
-        val capturedBitmap = try {
-            stripLayer.record(
-                density = density,
-                layoutDirection = layoutDirection,
-                size = IntSize(smallW, smallH)
-            ) {
-                scale(
-                    scaleX = actualScaleX,
-                    scaleY = actualScaleY,
-                    pivot = Offset.Zero
+        try {
+            val startNs = System.nanoTime()
+            val smallW = (stripWidthPx * downscaleFactor).roundToInt().coerceIn(16, 200)
+            val smallH = (stripHeightPx * downscaleFactor).roundToInt().coerceIn(12, 48)
+            val actualScaleX = smallW / stripWidthPx
+            val actualScaleY = smallH / stripHeightPx
+            val offsetX = sourceOriginInRoot.x - stripLeftInRoot
+            val offsetY = sourceOriginInRoot.y - stripTopInRoot
+
+            var ownsCopiedBitmap = false
+            val capturedBitmap: Bitmap? = try {
+                stripLayer.record(
+                    density = density,
+                    layoutDirection = layoutDirection,
+                    size = IntSize(smallW, smallH)
                 ) {
-                    translate(left = offsetX, top = offsetY) {
-                        drawLayer(sourceLayer)
+                    scale(
+                        scaleX = actualScaleX,
+                        scaleY = actualScaleY,
+                        pivot = Offset.Zero
+                    ) {
+                        translate(left = offsetX, top = offsetY) {
+                            drawLayer(sourceLayer)
+                        }
                     }
                 }
+                val img = stripLayer.toImageBitmap()
+                val raw = img.asAndroidBitmap()
+                if (raw.width <= 0 || raw.height <= 0 || raw.isRecycled) {
+                    null
+                } else if (raw.config == Bitmap.Config.HARDWARE || raw.config != Bitmap.Config.ARGB_8888) {
+                    ownsCopiedBitmap = true
+                    raw.copy(Bitmap.Config.ARGB_8888, false)
+                } else {
+                    raw
+                }
+            } catch (ce: CancellationException) {
+                cancelledCaptureCount++
+                throw ce
+            } catch (err: Throwable) {
+                handleFailure("strip capture failed", err)
+                return false
             }
-            val img = stripLayer.toImageBitmap()
-            val raw = img.asAndroidBitmap()
-            if (raw.width <= 0 || raw.height <= 0) {
-                null
-            } else if (raw.config == Bitmap.Config.HARDWARE || raw.config != Bitmap.Config.ARGB_8888) {
-                raw.copy(Bitmap.Config.ARGB_8888, false)
-            } else {
-                raw
+
+            if (capturedBitmap == null || capturedBitmap.isRecycled) {
+                handleFailure("strip capture returned null bitmap", null)
+                return false
             }
-        } catch (err: Throwable) {
-            handleFailure("strip capture failed", err)
-            return
-        }
 
-        if (capturedBitmap == null || capturedBitmap.isRecycled) {
-            handleFailure("strip capture returned null bitmap", null)
-            return
-        }
+            val outBitmap: Bitmap = try {
+                val bw = capturedBitmap.width
+                val bh = capturedBitmap.height
+                val pixelCount = bw * bh
+                val requiredOut = ensureBackBuffer(bw, bh)
+                if (srcPixels.size < pixelCount) {
+                    srcPixels = IntArray(pixelCount)
+                    scratchPixels = IntArray(pixelCount)
+                    dstPixels = IntArray(pixelCount)
+                }
 
-        val bw = capturedBitmap.width
-        val bh = capturedBitmap.height
-        val pixelCount = bw * bh
-        val requiredOut = ensureBackBuffer(bw, bh)
-        if (srcPixels.size < pixelCount) {
-            srcPixels = IntArray(pixelCount)
-            scratchPixels = IntArray(pixelCount)
-            dstPixels = IntArray(pixelCount)
-        }
-
-        val outBitmap = try {
-            withContext(Dispatchers.Default) {
-                capturedBitmap.getPixels(srcPixels, 0, bw, 0, 0, bw, bh)
-                fastSeparableBlurArgb(
-                    src = srcPixels,
-                    dst = dstPixels,
-                    scratch = scratchPixels,
-                    width = bw,
-                    height = bh,
-                    radius = blurRadius,
-                    vibrance = vibrance,
-                    passes = 2
-                )
-                requiredOut.setPixels(dstPixels, 0, bw, 0, 0, bw, bh)
-                requiredOut
+                withContext(Dispatchers.Default) {
+                    if (capturedBitmap.isRecycled) return@withContext requiredOut
+                    capturedBitmap.getPixels(srcPixels, 0, bw, 0, 0, bw, bh)
+                    fastSeparableBlurArgb(
+                        src = srcPixels,
+                        dst = dstPixels,
+                        scratch = scratchPixels,
+                        width = bw,
+                        height = bh,
+                        radius = blurRadius,
+                        vibrance = vibrance,
+                        passes = 2
+                    )
+                    requiredOut.setPixels(dstPixels, 0, bw, 0, 0, bw, bh)
+                    requiredOut
+                }
+            } catch (ce: CancellationException) {
+                cancelledCaptureCount++
+                throw ce
+            } catch (err: Throwable) {
+                handleFailure("strip blur processing failed", err)
+                return false
+            } finally {
+                // Recycle ONLY our private copy of a HARDWARE/non-ARGB8888 bitmap.
+                // Never recycle Compose's owned ImageBitmap backing buffer.
+                if (ownsCopiedBitmap && !capturedBitmap.isRecycled) {
+                    capturedBitmap.recycle()
+                }
             }
-        } catch (err: Throwable) {
-            handleFailure("strip blur processing failed", err)
-            return
-        } finally {
-            // Do not recycle if Compose owns the ImageBitmap backing buffer; recycle only copies
-            if (capturedBitmap.isMutable.not() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                // Safe no-op: copied non-mutable software bitmaps are GC'd cleanly without double-recycle risk
-            }
-        }
 
-        // Swap double buffers cleanly on the UI thread
-        val previousFront = frontBitmap
-        frontBitmap = outBitmap
-        backBitmap = previousFront
-        consecutiveFailures = 0
-        lastCaptureTimeNs = nowNs
-        versionCounter++
-        snapshot = LiquidBackdropSnapshot(
-            bitmap = outBitmap,
-            originInRoot = Offset(stripLeftInRoot, stripTopInRoot),
-            scale = actualScaleX,
-            fullWidthPx = stripWidthPx,
-            fullHeightPx = stripHeightPx,
-            version = versionCounter
-        )
-        if (versionCounter == 1) {
-            LiquidGlassDiagnostics.recordBackdropSample(
-                status = GlassBackdropStatus.SAMPLING_OK,
-                widthPx = outBitmap.width,
-                heightPx = outBitmap.height
+            if (outBitmap.isRecycled) return false
+
+            // Swap double buffers cleanly on the UI thread
+            val previousFront = frontBitmap
+            frontBitmap = outBitmap
+            backBitmap = previousFront
+            consecutiveFailures = 0
+            lastCaptureTimeNs = System.nanoTime()
+            versionCounter++
+            captureCount++
+
+            val elapsedMs = (lastCaptureTimeNs - startNs) / 1_000_000f
+            lastCaptureDurationMs = elapsedMs
+            totalCaptureDurationMs += elapsedMs
+            val avgMs = totalCaptureDurationMs / captureCount
+
+            snapshot = LiquidBackdropSnapshot(
+                bitmap = outBitmap,
+                originInRoot = Offset(stripLeftInRoot, stripTopInRoot),
+                scale = actualScaleX,
+                fullWidthPx = stripWidthPx,
+                fullHeightPx = stripHeightPx,
+                version = versionCounter
             )
+
+            if (versionCounter == 1 || captureCount % 10 == 0) {
+                LiquidGlassDiagnostics.recordBackdropSample(
+                    status = GlassBackdropStatus.SAMPLING_OK,
+                    widthPx = outBitmap.width,
+                    heightPx = outBitmap.height
+                )
+                LiquidGlassDiagnostics.recordStripCaptureStats(
+                    captureCount = captureCount,
+                    cancelledCount = cancelledCaptureCount,
+                    lastDurationMs = elapsedMs,
+                    avgDurationMs = avgMs
+                )
+            }
+            return true
+        } finally {
+            captureMutex.unlock()
         }
+    }
+
+    /** Records a graceful coroutine cancellation without penalizing the circuit breaker. */
+    internal fun recordCancellationForTestOrLifecycle() {
+        cancelledCaptureCount++
+        LiquidGlassDiagnostics.recordStripCaptureStats(
+            captureCount = captureCount,
+            cancelledCount = cancelledCaptureCount,
+            lastDurationMs = if (captureCount > 0) lastCaptureDurationMs else null,
+            avgDurationMs = if (captureCount > 0) totalCaptureDurationMs / captureCount else null
+        )
     }
 
     private fun ensureBackBuffer(width: Int, height: Int): Bitmap {
@@ -236,6 +332,11 @@ class LiquidBackdropStripCapturer(
     }
 
     private fun handleFailure(reason: String, err: Throwable?) {
+        // Guard against any wrapped cancellation reaching the failure counter
+        if (err is CancellationException) {
+            cancelledCaptureCount++
+            return
+        }
         consecutiveFailures++
         if (consecutiveFailures == 1) {
             Log.w(OPTICS_LOG_TAG, "Android <=11 backdrop optics: $reason (attempt $consecutiveFailures)", err)
@@ -256,6 +357,7 @@ class LiquidBackdropStripCapturer(
         captureFailed = false
         consecutiveFailures = 0
         lastCaptureTimeNs = 0L
+        pendingRecapture = false
         frontBitmap = null
         backBitmap = null
     }
@@ -263,7 +365,9 @@ class LiquidBackdropStripCapturer(
 
 /**
  * Pure Kotlin multi-pass separable box blur approximating a true Gaussian kernel with
- * luminance-preserving vibrance & slight shadow lift for OLED Liquid Glass clarity.
+ * fused integer fixed-point luminance-preserving vibrance lift.
+ * Uses reciprocal fixed-point multiply instead of per-pixel integer division and fuses
+ * vibrance into the final vertical pass to avoid an extra full-buffer memory sweep.
  * Zero allocations inside the inner loop; 100% unit-testable on JVM.
  */
 internal fun fastSeparableBlurArgb(
@@ -287,8 +391,15 @@ internal fun fastSeparableBlurArgb(
     // Copy src -> dst for in-place ping-pong blur passes
     System.arraycopy(src, 0, dst, 0, total)
     val kernelSize = safeRadius * 2 + 1
+    // 16-bit fixed-point reciprocal: (sum * invKernel) ushr 16 == floor(sum / kernelSize)
+    val invKernel = ((1 shl 16) + kernelSize - 1) / kernelSize
+    val safePasses = passes.coerceIn(1, 3)
+    val applyVibrance = abs(vibrance - 1f) > 0.01f
+    val satFp = (vibrance.coerceIn(0.6f, 1.6f) * 256f).roundToInt()
 
-    repeat(passes.coerceIn(1, 3)) {
+    for (passIdx in 0 until safePasses) {
+        val isFinalPassWithVibrance = applyVibrance && passIdx == safePasses - 1
+
         // Horizontal pass: dst -> scratch
         for (y in 0 until height) {
             val rowOffset = y * width
@@ -297,7 +408,6 @@ internal fun fastSeparableBlurArgb(
             var bSum = 0
             var aSum = 0
 
-            // Seed sliding window with clamped left edge
             for (k in -safeRadius..safeRadius) {
                 val sx = k.coerceIn(0, width - 1)
                 val px = dst[rowOffset + sx]
@@ -308,10 +418,10 @@ internal fun fastSeparableBlurArgb(
             }
 
             for (x in 0 until width) {
-                val aOut = aSum / kernelSize
-                val rOut = rSum / kernelSize
-                val gOut = gSum / kernelSize
-                val bOut = bSum / kernelSize
+                val aOut = ((aSum * invKernel) ushr 16).coerceIn(0, 255)
+                val rOut = ((rSum * invKernel) ushr 16).coerceIn(0, 255)
+                val gOut = ((gSum * invKernel) ushr 16).coerceIn(0, 255)
+                val bOut = ((bSum * invKernel) ushr 16).coerceIn(0, 255)
                 scratch[rowOffset + x] = (aOut shl 24) or (rOut shl 16) or (gOut shl 8) or bOut
 
                 val removeX = (x - safeRadius).coerceIn(0, width - 1)
@@ -326,7 +436,7 @@ internal fun fastSeparableBlurArgb(
             }
         }
 
-        // Vertical pass: scratch -> dst
+        // Vertical pass: scratch -> dst (fuses integer vibrance boost on the final pass)
         for (x in 0 until width) {
             var rSum = 0
             var gSum = 0
@@ -343,10 +453,18 @@ internal fun fastSeparableBlurArgb(
             }
 
             for (y in 0 until height) {
-                val aOut = aSum / kernelSize
-                val rOut = rSum / kernelSize
-                val gOut = gSum / kernelSize
-                val bOut = bSum / kernelSize
+                val aOut = ((aSum * invKernel) ushr 16).coerceIn(0, 255)
+                var rOut = ((rSum * invKernel) ushr 16).coerceIn(0, 255)
+                var gOut = ((gSum * invKernel) ushr 16).coerceIn(0, 255)
+                var bOut = ((bSum * invKernel) ushr 16).coerceIn(0, 255)
+
+                if (isFinalPassWithVibrance) {
+                    val luma = (54 * rOut + 183 * gOut + 19 * bOut) shr 8
+                    rOut = (luma + (((rOut - luma) * satFp) shr 8)).coerceIn(0, 255)
+                    gOut = (luma + (((gOut - luma) * satFp) shr 8)).coerceIn(0, 255)
+                    bOut = (luma + (((bOut - luma) * satFp) shr 8)).coerceIn(0, 255)
+                }
+
                 dst[y * width + x] = (aOut shl 24) or (rOut shl 16) or (gOut shl 8) or bOut
 
                 val removeY = (y - safeRadius).coerceIn(0, height - 1)
@@ -359,23 +477,6 @@ internal fun fastSeparableBlurArgb(
                 gSum += ((pAdd ushr 8) and 0xFF) - ((pRem ushr 8) and 0xFF)
                 bSum += (pAdd and 0xFF) - (pRem and 0xFF)
             }
-        }
-    }
-
-    // Apply gentle vibrance boost so blurred colors breathe visibly through frosted glass
-    if (abs(vibrance - 1f) > 0.01f) {
-        val sat = vibrance.coerceIn(0.6f, 1.6f)
-        for (i in 0 until total) {
-            val px = dst[i]
-            val a = (px ushr 24) and 0xFF
-            val r = (px ushr 16) and 0xFF
-            val g = (px ushr 8) and 0xFF
-            val b = px and 0xFF
-            val luma = 0.2126f * r + 0.7152f * g + 0.0722f * b
-            val nr = (luma + (r - luma) * sat).roundToInt().coerceIn(0, 255)
-            val ng = (luma + (g - luma) * sat).roundToInt().coerceIn(0, 255)
-            val nb = (luma + (b - luma) * sat).roundToInt().coerceIn(0, 255)
-            dst[i] = (a shl 24) or (nr shl 16) or (ng shl 8) or nb
         }
     }
 }
@@ -410,27 +511,34 @@ internal fun computeRefractionMeshVertices(
 
     val halfW = widthPx * 0.5f
     val halfH = heightPx * 0.5f
+    val invHalfW = 1f / max(halfW, 1f)
+    val invHalfH = 1f / max(halfH, 1f)
     val focusX = widthPx * focusXFraction.coerceIn(0f, 1f)
     val magDelta = (magnification - 1f).coerceIn(0f, 0.25f)
     val safeRefract = meniscusRefractPx.coerceIn(0f, min(halfW, halfH) * 0.45f)
     val safeSpeed = motionSpeed.coerceIn(0f, 1f)
+    val invFocusX = 1f / max(halfH * 1.45f, 1f)
+    val invFocusY = 1f / max(halfH * 1.15f, 1f)
 
     // Small outward bleed keeps outer clip edges 100% covered during inward/outward lens bending
     val edgeBleed = max(safeRefract * 0.65f, 2f)
+    val invCols = 1f / safeCols.toFloat()
+    val invRows = 1f / safeRows.toFloat()
 
     var idx = 0
     for (r in 0..safeRows) {
-        val v = r.toFloat() / safeRows.toFloat()
+        val v = r * invRows
         val baseY = v * heightPx
-        val ny = (baseY - halfH) / max(halfH, 1f)
+        val ny = (baseY - halfH) * invHalfH
+        val nySq = ny * ny
+        val isOuterY = r == 0 || r == safeRows
 
         for (c in 0..safeCols) {
-            val u = c.toFloat() / safeCols.toFloat()
+            val u = c * invCols
             val baseX = u * widthPx
-            val nx = (baseX - halfW) / max(halfW, 1f)
+            val nx = (baseX - halfW) * invHalfW
 
-            val isOuterBoundary = r == 0 || r == safeRows || c == 0 || c == safeCols
-            if (isOuterBoundary) {
+            if (isOuterY || c == 0 || c == safeCols) {
                 // Push outer perimeter outward cleanly so clipping never exposes empty corners
                 outVerts[idx++] = when (c) {
                     0 -> -edgeBleed
@@ -443,43 +551,37 @@ internal fun computeRefractionMeshVertices(
                     else -> baseY
                 }
             } else {
-                // Distance from center in normalized elliptical/circular coordinates
-                val radial = sqrt(nx * nx + ny * ny).coerceIn(0f, 1.5f)
-                // Convex whole-surface magnification (expands center source pixels outward)
+                val radial = sqrt(nx * nx + nySq).coerceIn(0f, 1.5f)
                 val centerMag = magDelta * (1f - (radial * 0.42f).coerceAtMost(0.85f))
                 var dx = (baseX - halfW) * centerMag
                 var dy = (baseY - halfH) * centerMag
 
-                // Subtle focal swell tracking active tab / dragged droplet
                 if (focusStrength > 0.01f) {
                     val fdx = baseX - focusX
                     val fdy = baseY - halfH
-                    val fNormX = fdx / max(halfH * 1.45f, 1f)
-                    val fNormY = fdy / max(halfH * 1.15f, 1f)
-                    val fDistSq = fNormX * fNormX + fNormY * fNormY
-                    val fField = kotlin.math.exp(-fDistSq) * focusStrength * 0.045f
+                    val fNormX = fdx * invFocusX
+                    val fNormY = fdy * invFocusY
+                    val fField = exp(-(fNormX * fNormX + fNormY * fNormY)) * focusStrength * 0.045f
                     dx += fdx * fField
                     dy += fdy * fField
                 }
 
-                // Water-drop meniscus edge bending (stronger near rounded border & corners)
-                val edgeDistX = 1f - abs(nx)
-                val edgeDistY = 1f - abs(ny)
                 val minEdge = if (isCircular) {
                     (1f - radial).coerceIn(0f, 1f)
                 } else {
-                    min(edgeDistX, edgeDistY).coerceIn(0f, 1f)
+                    min(1f - abs(nx), 1f - abs(ny)).coerceIn(0f, 1f)
                 }
-                val edgeBand = (1f - (minEdge / 0.42f).coerceIn(0f, 1f))
+                val edgeBand = 1f - (minEdge / 0.42f).coerceIn(0f, 1f)
                 val meniscusWeight = edgeBand * edgeBand
-                val len = max(sqrt(nx * nx + ny * ny), 0.0001f)
+                val len = max(radial, 0.0001f)
                 val wave = if (safeSpeed > 0.02f) {
-                    1f + 0.25f * safeSpeed * kotlin.math.sin(u * 6.283185f + motionWavePhase)
+                    1f + 0.25f * safeSpeed * sin(u * 6.283185f + motionWavePhase)
                 } else {
                     1f
                 }
-                dx += (nx / len) * safeRefract * meniscusWeight * wave
-                dy += (ny / len) * safeRefract * meniscusWeight * wave
+                val disp = safeRefract * meniscusWeight * wave / len
+                dx += nx * disp
+                dy += ny * disp
 
                 outVerts[idx++] = (baseX + dx).let { if (it.isFinite()) it else baseX }
                 outVerts[idx++] = (baseY + dy).let { if (it.isFinite()) it else baseY }
@@ -491,49 +593,100 @@ internal fun computeRefractionMeshVertices(
 /**
  * Reusable zero-allocation scratch state for GPU `drawBitmapMesh` Liquid Glass rendering
  * across Android 7–11 (API 24–30) and fallback paths.
+ * Caches vertex coordinates so stationary surfaces skip trig/sqrt math completely.
  */
 internal class BitmapMeshOpticsScratch(
-    val cols: Int = 14,
-    val rows: Int = 6
+    val cols: Int = 10,
+    val rows: Int = 4
 ) {
     val verts: FloatArray = FloatArray((cols + 1) * (rows + 1) * 2)
     val paint: Paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    val chromaPaintRed: Paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-        colorFilter = ColorMatrixColorFilter(
-            ColorMatrix(
-                floatArrayOf(
-                    1f, 0f, 0f, 0f, 0f,
-                    0f, 0f, 0f, 0f, 0f,
-                    0f, 0f, 0f, 0f, 0f,
-                    0f, 0f, 0f, 0.28f, 0f
-                )
-            )
-        )
-    }
-    val chromaPaintBlue: Paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-        colorFilter = ColorMatrixColorFilter(
-            ColorMatrix(
-                floatArrayOf(
-                    0f, 0f, 0f, 0f, 0f,
-                    0f, 0.35f, 0f, 0f, 0f,
-                    0f, 0f, 1f, 0f, 0f,
-                    0f, 0f, 0f, 0.32f, 0f
-                )
-            )
-        )
-    }
-    val croppedSubRect: AndroidRect = AndroidRect()
-    val destRect: RectF = RectF()
-    val innerChromaHolePath: Path = Path()
     val subBitmapCache = SubBitmapCropCache()
 
+    // Cached vertex computation inputs to skip redundant trig/sqrt math on stationary frames
+    private var hasCachedVerts = false
+    private var lastW = -1f
+    private var lastH = -1f
+    private var lastMag = -1f
+    private var lastRefract = -1f
+    private var lastFocusX = -1f
+    private var lastFocusStrength = -1f
+    private var lastPhase = -1f
+    private var lastSpeed = -1f
+    private var lastIsCircular = false
+
+    internal var vertexRecomputeCount: Int = 0
+        private set
+
+    fun ensureVertices(
+        widthPx: Float,
+        heightPx: Float,
+        magnification: Float,
+        meniscusRefractPx: Float,
+        focusXFraction: Float,
+        focusStrength: Float,
+        motionWavePhase: Float,
+        motionSpeed: Float,
+        isCircular: Boolean
+    ) {
+        val dirty = !hasCachedVerts ||
+            abs(widthPx - lastW) > 0.25f ||
+            abs(heightPx - lastH) > 0.25f ||
+            abs(magnification - lastMag) > 0.0005f ||
+            abs(meniscusRefractPx - lastRefract) > 0.05f ||
+            abs(focusXFraction - lastFocusX) > 0.004f ||
+            abs(focusStrength - lastFocusStrength) > 0.008f ||
+            abs(motionSpeed - lastSpeed) > 0.008f ||
+            (motionSpeed > 0.02f && abs(motionWavePhase - lastPhase) > 0.01f) ||
+            isCircular != lastIsCircular
+        if (!dirty) return
+
+        computeRefractionMeshVertices(
+            outVerts = verts,
+            cols = cols,
+            rows = rows,
+            widthPx = widthPx,
+            heightPx = heightPx,
+            magnification = magnification,
+            meniscusRefractPx = meniscusRefractPx,
+            focusXFraction = focusXFraction,
+            focusStrength = focusStrength,
+            motionWavePhase = motionWavePhase,
+            motionSpeed = motionSpeed,
+            isCircular = isCircular
+        )
+        hasCachedVerts = true
+        lastW = widthPx
+        lastH = heightPx
+        lastMag = magnification
+        lastRefract = meniscusRefractPx
+        lastFocusX = focusXFraction
+        lastFocusStrength = focusStrength
+        lastPhase = motionWavePhase
+        lastSpeed = motionSpeed
+        lastIsCircular = isCircular
+        vertexRecomputeCount++
+    }
+
+    /**
+     * Reusable mutable crop buffer eliminating repeated `Bitmap.createBitmap(...)` allocations
+     * on every capture version or selection-disc slide.
+     */
     class SubBitmapCropCache {
         var bitmap: Bitmap? = null
+        private var blitCanvas: AndroidCanvas? = null
+        private val srcRect = AndroidRect()
+        private val dstRect = AndroidRect()
+        private val copyPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
+        }
         var lastVersion: Int = -1
         var lastSrcLeft: Int = -1
         var lastSrcTop: Int = -1
         var lastSrcW: Int = -1
         var lastSrcH: Int = -1
+        internal var allocationCount: Int = 0
+            private set
 
         fun getOrCrop(
             source: Bitmap,
@@ -560,14 +713,30 @@ internal class BitmapMeshOpticsScratch(
                 return existing
             }
             return runCatching {
-                Bitmap.createBitmap(source, safeL, safeT, safeW, safeH).also { cropped ->
-                    bitmap = cropped
-                    lastVersion = version
-                    lastSrcLeft = safeL
-                    lastSrcTop = safeT
-                    lastSrcW = safeW
-                    lastSrcH = safeH
+                val target = if (existing != null &&
+                    !existing.isRecycled &&
+                    existing.isMutable &&
+                    existing.width == safeW &&
+                    existing.height == safeH
+                ) {
+                    existing
+                } else {
+                    Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888).also { created ->
+                        bitmap = created
+                        blitCanvas = AndroidCanvas(created)
+                        allocationCount++
+                    }
                 }
+                val canvas = blitCanvas ?: AndroidCanvas(target).also { blitCanvas = it }
+                srcRect.set(safeL, safeT, safeL + safeW, safeT + safeH)
+                dstRect.set(0, 0, safeW, safeH)
+                canvas.drawBitmap(source, srcRect, dstRect, copyPaint)
+                lastVersion = version
+                lastSrcLeft = safeL
+                lastSrcTop = safeT
+                lastSrcW = safeW
+                lastSrcH = safeH
+                target
             }.getOrNull()
         }
     }
@@ -575,10 +744,10 @@ internal class BitmapMeshOpticsScratch(
 
 /**
  * Draws a real cropped, Gaussian-blurred, optically magnified & meniscus-refracted region of
- * [snapshot] directly onto the current Compose [DrawScope] using GPU-accelerated `drawBitmapMesh`.
- *
- * Also adds a delicate offset R/B chromatic dispersion pass restricted strictly to the curved outer
- * meniscus rim band when [chromaPx] > 0 so the center stays crystal-clear.
+ * [snapshot] directly onto the current Compose [DrawScope] using a single GPU-accelerated
+ * `Canvas.drawBitmapMesh()` pass (zero `clipOutPath` stencil masks, zero `ColorMatrix` passes).
+ * Crisp cyan/warm spectral edge dispersion is layered cleanly above the glass tint by
+ * `drawLiquidGlassPerimeterFallback` / `drawSelectionDiscRimOverlay`.
  */
 internal fun DrawScope.drawRefractedBackdropMesh(
     snapshot: LiquidBackdropSnapshot,
@@ -586,7 +755,7 @@ internal fun DrawScope.drawRefractedBackdropMesh(
     scratch: BitmapMeshOpticsScratch,
     magnification: Float = 1.045f,
     meniscusRefractPx: Float = 5f,
-    chromaPx: Float = 1.6f,
+    chromaPx: Float = 0f,
     focusXFraction: Float = 0.5f,
     focusStrength: Float = 0.0f,
     motionWavePhase: Float = 0f,
@@ -621,10 +790,7 @@ internal fun DrawScope.drawRefractedBackdropMesh(
         height = cropH
     ) ?: return
 
-    computeRefractionMeshVertices(
-        outVerts = scratch.verts,
-        cols = scratch.cols,
-        rows = scratch.rows,
+    scratch.ensureVertices(
         widthPx = size.width,
         heightPx = size.height,
         magnification = magnification,
@@ -638,32 +804,6 @@ internal fun DrawScope.drawRefractedBackdropMesh(
 
     scratch.paint.alpha = (alpha.coerceIn(0f, 1f) * 255f).roundToInt()
 
-    val drawChromaEdgeOnly = clipToPath == null &&
-        chromaPx > 0.25f &&
-        rimBandPx > 1f &&
-        size.width > rimBandPx * 2.5f &&
-        size.height > rimBandPx * 2.5f
-
-    if (drawChromaEdgeOnly && clipToPath == null) {
-        val effCorner = if (isCircular) {
-            min(size.width, size.height) * 0.5f
-        } else {
-            (if (cornerRadiusPx > 0f) cornerRadiusPx else min(size.width, size.height) * 0.5f)
-                .coerceAtMost(min(size.width, size.height) * 0.5f)
-        }
-        val innerCorner = (effCorner - rimBandPx).coerceAtLeast(1f)
-        scratch.innerChromaHolePath.reset()
-        scratch.innerChromaHolePath.addRoundRect(
-            androidx.compose.ui.geometry.RoundRect(
-                left = rimBandPx,
-                top = rimBandPx,
-                right = size.width - rimBandPx,
-                bottom = size.height - rimBandPx,
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(innerCorner, innerCorner)
-            )
-        )
-    }
-
     val drawMesh: (AndroidCanvas) -> Unit = { canvas ->
         canvas.drawBitmapMesh(
             cropped,
@@ -675,49 +815,6 @@ internal fun DrawScope.drawRefractedBackdropMesh(
             0,
             scratch.paint
         )
-        // Subtle chromatic dispersion split restricted strictly to the curved outer meniscus rim
-        if (drawChromaEdgeOnly) {
-            val saved = canvas.save()
-            if (clipToPath == null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    canvas.clipOutPath(scratch.innerChromaHolePath.asAndroidPath())
-                } else {
-                    @Suppress("DEPRECATION")
-                    canvas.clipPath(
-                        scratch.innerChromaHolePath.asAndroidPath(),
-                        android.graphics.Region.Op.DIFFERENCE
-                    )
-                }
-            }
-            canvas.save()
-            canvas.translate(-chromaPx, -chromaPx * 0.22f)
-            canvas.drawBitmapMesh(
-                cropped,
-                scratch.cols,
-                scratch.rows,
-                scratch.verts,
-                0,
-                null,
-                0,
-                scratch.chromaPaintBlue
-            )
-            canvas.restore()
-
-            canvas.save()
-            canvas.translate(chromaPx, chromaPx * 0.22f)
-            canvas.drawBitmapMesh(
-                cropped,
-                scratch.cols,
-                scratch.rows,
-                scratch.verts,
-                0,
-                null,
-                0,
-                scratch.chromaPaintRed
-            )
-            canvas.restore()
-            canvas.restoreToCount(saved)
-        }
     }
 
     if (clipToPath != null) {

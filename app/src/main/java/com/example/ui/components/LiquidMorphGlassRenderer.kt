@@ -332,7 +332,7 @@ internal fun LiquidMorphGlassSurface(
     val pathCache = remember { LiquidMorphPathCache(sampleResolution = 129) }
     val shaderCache = remember { LiquidMorphShaderCache() }
     val shaderContourScratch = remember { MutableLiquidMorphContour() }
-    val morphMeshScratch = remember { BitmapMeshOpticsScratch(cols = 14, rows = 6) }
+    val morphMeshScratch = remember { BitmapMeshOpticsScratch(cols = 10, rows = 4) }
 
     val supportsLiveBackdrop = liquidGlassEnabled && backdropLayer != null &&
         (effectiveTier == LiquidGlassRenderTier.AGSL_SHADER ||
