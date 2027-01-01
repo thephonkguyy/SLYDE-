@@ -397,9 +397,9 @@ half4 main(float2 fragCoord) {
     // Faint tangential grazing Fresnel along curved left/right shoulders during motion
     float graze = pow(max(1.0 - abs(normal.y), 0.0001), 3.2) * lip * (0.14 + 0.18 * motionSpeed);
 
-    // Soft cyan/teal refractive caustic accent woven delicately into the outer water meniscus
-    float causticArc = pow(max(-ndl, 0.0001), 2.2) * edgeBand * (1.0 - smoothstep(0.0, safeRim * 0.72, distIn));
-    float3 accentLight = accentColor * ((causticArc * 0.30 + graze * 0.62) * mix(0.78, 1.0, isDark));
+    // Subtle refractive caustic accent woven delicately into the outer water meniscus
+    float causticArc = pow(max(-ndl, 0.0001), 2.4) * edgeBand * (1.0 - smoothstep(0.0, safeRim * 0.65, distIn));
+    float3 accentLight = accentColor * ((causticArc * 0.16 + graze * 0.34) * mix(0.75, 0.92, isDark));
 
     float specWhite = (arcTop * 0.50 + arcBot * 0.30 + graze * 0.14) * mix(0.95, 0.90, isDark);
     rgb = clamp(rgb + float3(specWhite) + accentLight, float3(0.0), float3(1.0));
@@ -1077,21 +1077,21 @@ private fun SelectionLensDisc(
                         cornerRadius = corner
                     )
 
-                    // Soft selected-state cyan/teal optical accent along the lower meniscus curve
+                    // Subtle selected-state optical tint along the lower meniscus curve
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
                                 liquidAccent.copy(
                                     alpha = when {
-                                        isDirectDragging && isDark -> 0.18f
-                                        isDirectDragging -> 0.14f
-                                        isDark -> 0.12f
-                                        else -> 0.09f
+                                        isDirectDragging && isDark -> 0.11f
+                                        isDirectDragging -> 0.08f
+                                        isDark -> 0.07f
+                                        else -> 0.05f
                                     }
                                 )
                             ),
-                            startY = h * 0.48f,
+                            startY = h * 0.54f,
                             endY = h
                         ),
                         cornerRadius = corner
@@ -1772,8 +1772,11 @@ fun FloatingCapsuleNavigationBar(
     var rowSize by remember { mutableStateOf(IntSize.Zero) }
     var innerContainerOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var hasInnerContainerPositioned by remember { mutableStateOf(false) }
+    var measuredCapsuleLeftPx by remember { mutableFloatStateOf(0f) }
     var measuredCapsuleWidthPx by remember { mutableFloatStateOf(0f) }
     var measuredCapsuleHeightPx by remember { mutableFloatStateOf(capsuleHeightPx) }
+    var measuredSwipeCenterXPx by remember { mutableFloatStateOf(0f) }
+    var measuredSwipeRadiusPx by remember { mutableFloatStateOf(swipeRadiusPx) }
     var measuredRowWidthPx by remember { mutableFloatStateOf(0f) }
     val rowCapturePaddingPx = with(density) { 12.dp.toPx() }
     val layoutDirection = LocalLayoutDirection.current
@@ -1851,29 +1854,36 @@ fun FloatingCapsuleNavigationBar(
     var tabCentersVersion by remember(tabs.size) { mutableIntStateOf(0) }
     val effectiveMorphGeometry = remember(
         measuredRowWidthPx,
+        measuredCapsuleLeftPx,
         measuredCapsuleWidthPx,
         measuredCapsuleHeightPx,
+        measuredSwipeCenterXPx,
+        measuredSwipeRadiusPx,
         navGapPx,
         swipeRadiusPx,
         innerPaddingPx,
         tabs.size,
         tabCentersVersion
     ) {
+        val capLeft = measuredCapsuleLeftPx.coerceAtLeast(0f)
         val capW = measuredCapsuleWidthPx.coerceAtLeast(1f)
         val capH = measuredCapsuleHeightPx.coerceAtLeast(capsuleHeightPx)
-        val rowW = measuredRowWidthPx.coerceAtLeast(capW + navGapPx + swipeRadiusPx * 2f)
+        val effSwipeR = if (measuredSwipeRadiusPx > 0f) measuredSwipeRadiusPx else swipeRadiusPx
+        val fallbackSwipeCenter = capLeft + capW + navGapPx + effSwipeR
+        val swipeCenter = if (measuredSwipeCenterXPx > 0f) measuredSwipeCenterXPx else fallbackSwipeCenter
+        val rowW = measuredRowWidthPx.coerceAtLeast(swipeCenter + effSwipeR)
         val fallbackSlot = ((capW - innerPaddingPx * 2f).coerceAtLeast(1f)) / tabs.size.coerceAtLeast(1)
         val centers = List(tabs.size) { idx ->
             val measured = measuredTabCentersInRowPx[idx]
-            if (measured > 0f) measured else innerPaddingPx + (idx + 0.5f) * fallbackSlot
+            if (measured > 0f) measured else capLeft + innerPaddingPx + (idx + 0.5f) * fallbackSlot
         }
         LiquidMorphRowGeometry(
             rowWidthPx = rowW,
-            capsuleLeftPx = 0f,
-            capsuleRightPx = capW,
+            capsuleLeftPx = capLeft,
+            capsuleRightPx = capLeft + capW,
             capsuleHeightPx = capH,
-            swipeCenterX = capW + navGapPx + swipeRadiusPx,
-            swipeRadiusPx = swipeRadiusPx,
+            swipeCenterX = swipeCenter,
+            swipeRadiusPx = effSwipeR,
             tabCentersInRowPx = centers
         )
     }
@@ -1943,6 +1953,10 @@ fun FloatingCapsuleNavigationBar(
                     modifier = Modifier
                         .weight(1f)
                         .height(CAPSULE_HEIGHT)
+                        .onGloballyPositioned { coords ->
+                            val x = coords.positionInParent().x
+                            if (measuredCapsuleLeftPx != x) measuredCapsuleLeftPx = x
+                        }
                         .onSizeChanged { sz ->
                             val w = sz.width.toFloat()
                             val h = sz.height.toFloat()
@@ -2832,6 +2846,12 @@ fun FloatingCapsuleNavigationBar(
                 isMorphing = isMorphing,
                 morphProgressProvider = morphProgressProvider,
                 morphConfig = morphConfig,
+                modifier = Modifier.onGloballyPositioned { coords ->
+                    val r = coords.size.width * 0.5f
+                    val cx = coords.positionInParent().x + r
+                    if (r > 0f && measuredSwipeRadiusPx != r) measuredSwipeRadiusPx = r
+                    if (cx > 0f && measuredSwipeCenterXPx != cx) measuredSwipeCenterXPx = cx
+                },
                 onClick = {
                     morphController?.animateToExpanded()
                     onSwipeClearClick()
@@ -2857,6 +2877,7 @@ private fun SwipeClearActionButton(
     isMorphing: Boolean = false,
     morphProgressProvider: () -> Float = { 0f },
     morphConfig: LiquidMorphConfig = LiquidMorphConfig(),
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
@@ -2944,16 +2965,16 @@ private fun SwipeClearActionButton(
     val borderBrush = remember(isDark, liquidAccent) {
         Brush.verticalGradient(
             colors = listOf(
-                if (isDark) Color.White.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.62f),
-                liquidAccent.copy(alpha = if (isDark) 0.26f else 0.22f),
-                if (isDark) Color.White.copy(alpha = 0.20f) else liquidAccent.copy(alpha = 0.24f)
+                if (isDark) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.60f),
+                liquidAccent.copy(alpha = if (isDark) 0.18f else 0.16f),
+                if (isDark) Color.White.copy(alpha = 0.18f) else liquidAccent.copy(alpha = 0.18f)
             )
         )
     }
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
+        modifier = modifier
             .size(SWIPE_CLEAR_SIZE)
             .minimumInteractiveComponentSize()
             .graphicsLayer {

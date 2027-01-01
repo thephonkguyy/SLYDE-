@@ -474,9 +474,11 @@ data class LiquidMorphRowGeometry(
     val capsuleWidthPx: Float get() = (capsuleRightPx - capsuleLeftPx).coerceAtLeast(1f)
     val halfHeightPx: Float get() = (capsuleHeightPx * 0.5f).coerceAtLeast(1f)
     val centerY: Float get() = capsuleHeightPx * 0.5f
-    val homeCenterX: Float get() = tabCentersInRowPx.firstOrNull() ?: (capsuleLeftPx + halfHeightPx)
-    val leftAnchorCenterX: Float
-        get() = homeCenterX.coerceIn(capsuleLeftPx + halfHeightPx, (capsuleRightPx - halfHeightPx).coerceAtLeast(capsuleLeftPx + halfHeightPx))
+    val compressedAnchorRadiusPx: Float get() = minOf(halfHeightPx, swipeRadiusPx).coerceAtLeast(1f)
+    val homeCenterX: Float get() = tabCentersInRowPx.firstOrNull() ?: (capsuleLeftPx + compressedAnchorRadiusPx)
+    // Mirror the left compressed anchor flush with capsuleLeftPx just like Swipe is flush with the right edge,
+    // so both circles sit at equal screen margins with identical diameters.
+    val leftAnchorCenterX: Float get() = capsuleLeftPx + compressedAnchorRadiusPx
     val rightAnchorCenterX: Float get() = swipeCenterX
 }
 
@@ -584,7 +586,8 @@ object LiquidMorphMath {
 
     /**
      * Computes exact per-tab translation, curved trajectory arc, scale, and alpha.
-     * - Index 0 (Home): stationary `(0, 0)` left anchor.
+     * - Index 0 (Home): glides horizontally along `dy = 0` from its slot center to `leftAnchorCenterX`
+     *   so it remains dead-center inside the circular Home droplet at `p = 1` and returns cleanly at `p = 0`.
      * - Indices 1, 2 (Gallery, Player): flow LEFT into Home along mirrored curves.
      * - Indices 3, 4 (Explorer, Settings): flow RIGHT into the separate Swipe button along mirrored curves.
      */
@@ -596,7 +599,7 @@ object LiquidMorphMath {
         config: LiquidMorphConfig = LiquidMorphConfig()
     ): TabMorphTransform {
         val p = clamp01(progress)
-        if (index == 0 || p <= 0.0001f || index !in geometry.tabCentersInRowPx.indices) {
+        if (p <= 0.0001f || index !in geometry.tabCentersInRowPx.indices) {
             return TabMorphTransform(
                 translationX = 0f,
                 translationY = 0f,
@@ -607,6 +610,18 @@ object LiquidMorphMath {
         }
 
         val startCenterX = geometry.tabCentersInRowPx[index]
+        if (index == 0) {
+            val anchorTravel = smoothstep(0.00f, 0.84f, p)
+            val dx = (geometry.leftAnchorCenterX - startCenterX) * anchorTravel
+            return TabMorphTransform(
+                translationX = dx,
+                translationY = 0f,
+                scale = 1f + anchorPulse(p, config),
+                alpha = 1f,
+                travelFraction = anchorTravel
+            )
+        }
+
         val isLeftGroup = index == 1 || index == 2
         val targetCenterX = if (isLeftGroup) geometry.leftAnchorCenterX else geometry.rightAnchorCenterX
         val isNearPair = index == 1 || index == 4
@@ -646,49 +661,61 @@ object LiquidMorphMath {
         val leftAnchor = geometry.leftAnchorCenterX
         val rightAnchor = geometry.rightAnchorCenterX
         val swipeR = geometry.swipeRadiusPx.coerceAtLeast(1f)
+        val targetAnchorR = geometry.compressedAnchorRadiusPx
         val pulse = anchorPulse(p, config)
 
-        // Organic tension waisting during separation (very restrained, never cartoonish)
+        // Shared mirror-symmetric retraction & radius curves so left and right deform identically
         val centerWaist = sin(smoothstep(0.0f, 0.90f, p) * PI).toFloat()
-        val leftR = halfH * (1f - 0.03f * centerWaist)
-        val rightR = lerp(halfH, swipeR, smoothstep(0.30f, 0.95f, p)) * (1f - 0.03f * centerWaist)
+        val radiusSettle = smoothstep(0.20f, 0.94f, p)
+        val waistScale = 1f - 0.03f * centerWaist
+        val outerRetract = smoothstep(0.00f, 0.80f, p)
+        val innerRetract = smoothstep(0.00f, 0.84f, p)
 
-        // Left anchor capsule outer edges retract smoothly from [capLeft .. capMid + overlap] into circular Home droplet
-        val leftOuterEdge = lerp(capLeft, leftAnchor - leftR, smoothstep(0.00f, 0.85f, p))
-        val leftInnerEdge = lerp(capMid + halfH * 0.25f, leftAnchor + leftR, smoothstep(0.00f, 0.82f, p))
-        val leftMinX = leftOuterEdge + leftR
-        val leftMaxX = (leftInnerEdge - leftR).coerceAtLeast(leftMinX)
+        val sharedBodyR = lerp(halfH, targetAnchorR, radiusSettle) * waistScale
+        val anchorRRight = lerp(swipeR, targetAnchorR, radiusSettle)
 
-        // Left retreating lobe carrying Gallery + Player into Home
+        // Left anchor capsule outer edges retract symmetrically into circular Home droplet
+        val leftOuterEdge = lerp(capLeft, leftAnchor - sharedBodyR, outerRetract)
+        val leftInnerEdge = lerp(capMid + halfH * 0.22f, leftAnchor + sharedBodyR, innerRetract)
+        val leftMinX = leftOuterEdge + sharedBodyR
+        val leftMaxX = (leftInnerEdge - sharedBodyR).coerceAtLeast(leftMinX)
+
+        // Left retreating lobe carrying Gallery + Player into Home; shrinks cleanly to 0 before p = 1
+        // so the settled Home contour is a mathematically pure circle with zero residual oval bulge.
         val playerStart = geometry.tabCentersInRowPx.getOrElse(2) { capMid }
         val leftLobeX = lerp(playerStart, leftAnchor, smoothstep(0.02f, 0.84f, p))
-        val leftLobeR = halfH * lerp(0.92f, 0.50f, smoothstep(0.18f, 0.92f, p)) * (1f - smoothstep(0.86f, 1.0f, p) * 0.35f)
+        val leftLobeFade = 1f - smoothstep(0.76f, 0.96f, p)
+        val leftLobeR = (sharedBodyR * lerp(0.90f, 0.42f, smoothstep(0.18f, 0.88f, p)) * leftLobeFade)
+            .coerceAtLeast(0f)
 
-        // Right advancing lobe outer edges flow smoothly from [capMid - overlap .. capRight] across gap into Swipe circle
-        val rightInnerEdge = lerp(capMid - halfH * 0.25f, rightAnchor - swipeR, smoothstep(0.00f, 0.86f, p))
-        val rightOuterEdge = lerp(capRight, rightAnchor + swipeR, smoothstep(0.00f, 0.78f, p))
-        val rightMinX = (rightInnerEdge + rightR).coerceAtMost(rightAnchor)
-        val rightMaxX = (rightOuterEdge - rightR).coerceAtLeast(rightMinX)
+        // Right advancing lobe outer edges flow symmetrically across gap into Swipe circle
+        val rightInnerEdge = lerp(capMid - halfH * 0.22f, rightAnchor - sharedBodyR, innerRetract)
+        val rightOuterEdge = lerp(capRight, rightAnchor + sharedBodyR, outerRetract)
+        val rightMinX = (rightInnerEdge + sharedBodyR).coerceAtMost(rightAnchor)
+        val rightMaxX = (rightOuterEdge - sharedBodyR).coerceAtLeast(rightMinX)
 
-        // Smooth-minimum (smin) liquid neck blend radii
+        // Smooth-minimum (smin) liquid neck blend radii — matched symmetrically and clamped to 0 by p = 0.96
+        // so both settled anchors render as pure, identical circles.
         val kCenter = (18f * densityPxPerDp) * (1f - smoothstep(0.02f, 0.44f, p))
-        val kLeftMerge = (13f * densityPxPerDp) * smoothstep(0.02f, 0.32f, p) * (1f - 0.55f * smoothstep(0.76f, 1.0f, p))
-        val kRightBridge = (16f * densityPxPerDp) * smoothstep(0.04f, 0.26f, p) * (1f - 0.55f * smoothstep(0.76f, 1.0f, p))
+        val bodyMergeEnvelope = smoothstep(0.04f, 0.28f, p) * (1f - smoothstep(0.70f, 0.96f, p))
+        val bodyMergeK = (14f * densityPxPerDp) * bodyMergeEnvelope
+        val pulseFactor = (1f + pulse * 0.45f).coerceAtMost(1.035f)
+        val settled = p >= 0.96f
 
         out.progress = p
-        out.leftCapsuleMinX = leftMinX
-        out.leftCapsuleMaxX = leftMaxX
-        out.leftCapsuleRadius = leftR * (1f + pulse * 0.45f).coerceAtMost(1.035f)
-        out.leftLobeCenterX = leftLobeX
-        out.leftLobeRadius = leftLobeR
-        out.rightCapsuleMinX = rightMinX
-        out.rightCapsuleMaxX = rightMaxX
-        out.rightCapsuleRadius = rightR
+        out.leftCapsuleMinX = if (settled) leftAnchor else leftMinX
+        out.leftCapsuleMaxX = if (settled) leftAnchor else leftMaxX
+        out.leftCapsuleRadius = (if (settled) targetAnchorR else sharedBodyR) * pulseFactor
+        out.leftLobeCenterX = if (settled) leftAnchor else leftLobeX
+        out.leftLobeRadius = if (settled) 0f else leftLobeR
+        out.rightCapsuleMinX = if (settled) rightAnchor else rightMinX
+        out.rightCapsuleMaxX = if (settled) rightAnchor else rightMaxX
+        out.rightCapsuleRadius = (if (settled) targetAnchorR else sharedBodyR) * pulseFactor
         out.rightAnchorCenterX = rightAnchor
-        out.rightAnchorRadius = swipeR * (1f + pulse * 0.45f).coerceAtMost(1.035f)
-        out.kCenterNeckPx = kCenter.coerceAtLeast(0f)
-        out.kLeftMergePx = kLeftMerge.coerceAtLeast(0f)
-        out.kRightBridgePx = kRightBridge.coerceAtLeast(0f)
+        out.rightAnchorRadius = (if (settled) targetAnchorR else anchorRRight) * pulseFactor
+        out.kCenterNeckPx = if (settled) 0f else kCenter.coerceAtLeast(0f)
+        out.kLeftMergePx = if (settled) 0f else bodyMergeK.coerceAtLeast(0f)
+        out.kRightBridgePx = if (settled) 0f else bodyMergeK.coerceAtLeast(0f)
         out.anchorPulseScale = 1f + pulse
     }
 
@@ -820,15 +847,34 @@ object LiquidMorphMath {
     ) {
         outPath.reset()
         val cy = capsuleHeightPx * 0.5f
+
+        // Emit mathematically exact circles once the droplets have separated and settled,
+        // avoiding any polygonal faceting on Canvas fallbacks or drop-shadow passes.
+        val separatedCircles = state.kCenterNeckPx <= 0.01f &&
+            state.kLeftMergePx <= 0.01f &&
+            state.kRightBridgePx <= 0.01f &&
+            state.leftLobeRadius <= 0.01f &&
+            abs(state.leftCapsuleMaxX - state.leftCapsuleMinX) <= 0.25f &&
+            abs(state.rightCapsuleMaxX - state.rightCapsuleMinX) <= 0.25f
+        if (separatedCircles) {
+            val lr = state.leftCapsuleRadius.coerceAtLeast(1f)
+            val lcx = (state.leftCapsuleMinX + state.leftCapsuleMaxX) * 0.5f
+            outPath.addOval(Rect(lcx - lr, cy - lr, lcx + lr, cy + lr))
+            val rr = max(state.rightAnchorRadius, state.rightCapsuleRadius).coerceAtLeast(1f)
+            val rcx = state.rightAnchorCenterX
+            outPath.addOval(Rect(rcx - rr, cy - rr, rcx + rr, cy + rr))
+            return
+        }
+
         val maxSpan = max(rowWidthPx, 1f)
         val maxStepCount = (sampleYs.size - 1).coerceAtLeast(16)
 
-        // Helper: find vertical half-thickness at column x via fast binary probe of exact SDF
+        // Helper: find vertical half-thickness at column x via binary probe of exact SDF
         fun sampleTopEdge(x: Float): Float {
             if (evaluateContourSdfMutable(x, cy, cy, state) > 0f) return -1f
             var lo = 0f
             var hi = cy
-            repeat(6) {
+            repeat(8) {
                 val mid = (lo + hi) * 0.5f
                 if (evaluateContourSdfMutable(x, mid, cy, state) <= 0f) {
                     hi = mid
@@ -863,7 +909,7 @@ object LiquidMorphMath {
             val roughLeft = startIdx * stepPx
             var loL = (roughLeft - stepPx).coerceAtLeast(0f)
             var hiL = roughLeft
-            repeat(5) {
+            repeat(7) {
                 val mid = (loL + hiL) * 0.5f
                 if (evaluateContourSdfMutable(mid, cy, cy, state) <= 0f) hiL = mid else loL = mid
             }
@@ -872,7 +918,7 @@ object LiquidMorphMath {
             val roughRight = min(endIdx * stepPx, maxSpan)
             var loR = roughRight
             var hiR = (roughRight + stepPx).coerceAtMost(maxSpan)
-            repeat(5) {
+            repeat(7) {
                 val mid = (loR + hiR) * 0.5f
                 if (evaluateContourSdfMutable(mid, cy, cy, state) <= 0f) loR = mid else hiR = mid
             }
@@ -924,20 +970,21 @@ object LiquidMorphMath {
         geometry: LiquidMorphRowGeometry,
         touchPaddingPx: Float
     ): CompressedAnchorHit {
+        val anchorR = geometry.compressedAnchorRadiusPx
         val leftRect = Rect(
-            left = geometry.leftAnchorCenterX - geometry.halfHeightPx - touchPaddingPx,
-            top = -touchPaddingPx,
-            right = geometry.leftAnchorCenterX + geometry.halfHeightPx + touchPaddingPx,
-            bottom = geometry.capsuleHeightPx + touchPaddingPx
+            left = geometry.leftAnchorCenterX - anchorR - touchPaddingPx,
+            top = geometry.centerY - anchorR - touchPaddingPx,
+            right = geometry.leftAnchorCenterX + anchorR + touchPaddingPx,
+            bottom = geometry.centerY + anchorR + touchPaddingPx
         )
         if (leftRect.contains(Offset(x, y))) {
             return CompressedAnchorHit.HOME
         }
         val rightRect = Rect(
-            left = geometry.rightAnchorCenterX - geometry.swipeRadiusPx - touchPaddingPx,
-            top = -touchPaddingPx,
-            right = geometry.rightAnchorCenterX + geometry.swipeRadiusPx + touchPaddingPx,
-            bottom = geometry.capsuleHeightPx + touchPaddingPx
+            left = geometry.rightAnchorCenterX - anchorR - touchPaddingPx,
+            top = geometry.centerY - anchorR - touchPaddingPx,
+            right = geometry.rightAnchorCenterX + anchorR + touchPaddingPx,
+            bottom = geometry.centerY + anchorR + touchPaddingPx
         )
         if (rightRect.contains(Offset(x, y))) {
             return CompressedAnchorHit.SWIPE
@@ -977,15 +1024,17 @@ class MutableLiquidMorphContour {
  * Single-build reusable path cache shared across shadow, blur-clip, and optical-body draw passes
  * so the SDF sweep runs **at most once per unique animation frame** (3x lower CPU cost at 120 Hz).
  */
-class LiquidMorphPathCache(sampleResolution: Int = 65) {
+class LiquidMorphPathCache(sampleResolution: Int = 129) {
     val path: Path = Path()
     val contour: MutableLiquidMorphContour = MutableLiquidMorphContour()
-    private val sampleYs: FloatArray = FloatArray(sampleResolution.coerceAtLeast(33))
+    private val sampleYs: FloatArray = FloatArray(sampleResolution.coerceAtLeast(65))
 
     private var lastProgress = -1f
     private var lastWidth = -1f
     private var lastHeight = -1f
     private var lastDensity = -1f
+    private var lastCapsuleLeft = -1f
+    private var lastSwipeCenter = -1f
 
     fun ensureBuilt(
         progress: Float,
@@ -999,7 +1048,9 @@ class LiquidMorphPathCache(sampleResolution: Int = 65) {
         val dirty = abs(p - lastProgress) > 0.0004f ||
             abs(rowWidthPx - lastWidth) > 0.5f ||
             abs(h - lastHeight) > 0.5f ||
-            abs(densityPxPerDp - lastDensity) > 0.01f
+            abs(densityPxPerDp - lastDensity) > 0.01f ||
+            abs(geometry.capsuleLeftPx - lastCapsuleLeft) > 0.5f ||
+            abs(geometry.swipeCenterX - lastSwipeCenter) > 0.5f
         if (dirty) {
             LiquidMorphMath.writeContourState(contour, p, geometry, densityPxPerDp, config)
             LiquidMorphMath.buildLiquidContourPathMutable(path, contour, rowWidthPx, h, sampleYs)
@@ -1007,6 +1058,8 @@ class LiquidMorphPathCache(sampleResolution: Int = 65) {
             lastWidth = rowWidthPx
             lastHeight = h
             lastDensity = densityPxPerDp
+            lastCapsuleLeft = geometry.capsuleLeftPx
+            lastSwipeCenter = geometry.swipeCenterX
         }
         return path
     }

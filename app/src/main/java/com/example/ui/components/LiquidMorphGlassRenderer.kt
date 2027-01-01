@@ -223,7 +223,7 @@ internal object LiquidMorphOpticalShaderApi33 {
             shader.setFloatUniform(
                 "leftLobe",
                 contour.leftLobeCenterX.safeFinite(0f),
-                contour.leftLobeRadius.safeFinite(1f).coerceAtLeast(1f)
+                contour.leftLobeRadius.safeFinite(0f).coerceAtLeast(0f)
             )
             shader.setFloatUniform(
                 "rightCapsule",
@@ -289,6 +289,8 @@ private class LiquidMorphShaderCache {
     var lastHeight: Int = -1
     var lastIsDark: Boolean = false
     var lastIsAmoled: Boolean = false
+    var lastCapsuleLeft: Float = -1f
+    var lastSwipeCenter: Float = -1f
     var cachedEffect: ComposeRenderEffect? = null
 }
 
@@ -327,7 +329,7 @@ internal fun LiquidMorphGlassSurface(
     var hasPositioned by remember { mutableStateOf(false) }
 
     // Single-build zero-allocation caches shared across all draw passes on the same frame
-    val pathCache = remember { LiquidMorphPathCache(sampleResolution = 65) }
+    val pathCache = remember { LiquidMorphPathCache(sampleResolution = 129) }
     val shaderCache = remember { LiquidMorphShaderCache() }
     val shaderContourScratch = remember { MutableLiquidMorphContour() }
     val morphMeshScratch = remember { BitmapMeshOpticsScratch(cols = 14, rows = 6) }
@@ -348,9 +350,9 @@ internal fun LiquidMorphGlassSurface(
     val rimPx = with(density) { 12.5.dp.toPx() }.safeFinite(1f)
     val rimRefractPx = with(density) { 6.2.dp.toPx() }.safeFinite(0f)
     val rimChromaPx = with(density) { 0.85.dp.toPx() }.safeFinite(0f)
-    val shadowOffsetY = with(density) { 2.5.dp.toPx() }
-    val shadowStrokePx = with(density) { 3.5.dp.toPx() }
-    val fallbackStrokePx = with(density) { 0.9.dp.toPx() }
+    val shadowOffsetY = with(density) { 2.0.dp.toPx() }
+    val shadowStrokePx = with(density) { 2.0.dp.toPx() }
+    val fallbackStrokePx = with(density) { 0.6.dp.toPx() }
 
     val cachedBlur = remember(supportsLiveBackdrop, blurRadiusPx) {
         if (!supportsLiveBackdrop || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) null
@@ -413,13 +415,13 @@ internal fun LiquidMorphGlassSurface(
         )
     }
     val normalShadowColor = remember(isDark) {
-        Color.Black.copy(alpha = if (isDark) 0.22f else 0.08f)
+        Color.Black.copy(alpha = if (isDark) 0.14f else 0.05f)
     }
     val morphShadowStrokeColor = remember(isDark) {
-        Color.Black.copy(alpha = if (isDark) 0.22f else 0.07f)
+        Color.Black.copy(alpha = if (isDark) 0.10f else 0.035f)
     }
     val morphShadowFillColor = remember(isDark) {
-        Color.Black.copy(alpha = if (isDark) 0.28f else 0.09f)
+        Color.Black.copy(alpha = if (isDark) 0.14f else 0.05f)
     }
     val shadowStrokeStyle = remember(shadowStrokePx) {
         Stroke(width = shadowStrokePx, join = StrokeJoin.Round)
@@ -453,29 +455,33 @@ internal fun LiquidMorphGlassSurface(
                     .drawBehind {
                         val p = progressProvider().safeFinite(0f).coerceIn(0f, 1f)
                         val halfH = geometry.halfHeightPx
-                        val leftTargetMin = geometry.leftAnchorCenterX - halfH
-                        val leftTargetMax = geometry.leftAnchorCenterX + halfH
+                        val targetR = geometry.compressedAnchorRadiusPx
                         val e = LiquidMorphMath.smoothstep(0f, 0.88f, p)
+                        val activeR = LiquidMorphMath.lerp(halfH, targetR, LiquidMorphMath.smoothstep(0.20f, 0.94f, p))
+                        val leftTargetMin = geometry.leftAnchorCenterX - activeR
+                        val leftTargetMax = geometry.leftAnchorCenterX + activeR
                         val leftX = LiquidMorphMath.lerp(geometry.capsuleLeftPx, leftTargetMin, e)
                         val rightX = LiquidMorphMath.lerp(geometry.capsuleRightPx, leftTargetMax, e)
-                        val capW = (rightX - leftX).coerceAtLeast(geometry.capsuleHeightPx)
-                        val corner = CornerRadius(halfH, halfH)
+                        val capHNow = activeR * 2f
+                        val capTop = geometry.centerY - activeR
+                        val capW = (rightX - leftX).coerceAtLeast(capHNow)
+                        val corner = CornerRadius(activeR, activeR)
                         drawRoundRect(
                             color = normalShadowColor,
-                            topLeft = Offset(leftX, shadowOffsetY * 0.6f),
-                            size = Size(capW, geometry.capsuleHeightPx),
+                            topLeft = Offset(leftX, capTop + shadowOffsetY * 0.6f),
+                            size = Size(capW, capHNow),
                             cornerRadius = corner
                         )
                         drawRoundRect(
                             color = tintFill,
-                            topLeft = Offset(leftX, 0f),
-                            size = Size(capW, geometry.capsuleHeightPx),
+                            topLeft = Offset(leftX, capTop),
+                            size = Size(capW, capHNow),
                             cornerRadius = corner
                         )
                         drawRoundRect(
                             color = borderColor,
-                            topLeft = Offset(leftX, 0f),
-                            size = Size(capW, geometry.capsuleHeightPx),
+                            topLeft = Offset(leftX, capTop),
+                            size = Size(capW, capHNow),
                             cornerRadius = corner,
                             style = normalStrokeStyle
                         )
@@ -530,7 +536,9 @@ internal fun LiquidMorphGlassSurface(
                                 w != shaderCache.lastWidth ||
                                 h != shaderCache.lastHeight ||
                                 isDark != shaderCache.lastIsDark ||
-                                isAmoled != shaderCache.lastIsAmoled
+                                isAmoled != shaderCache.lastIsAmoled ||
+                                abs(geometry.capsuleLeftPx - shaderCache.lastCapsuleLeft) > 0.5f ||
+                                abs(geometry.swipeCenterX - shaderCache.lastSwipeCenter) > 0.5f
                             if (needsUpdate) {
                                 LiquidMorphMath.writeContourState(
                                     out = shaderContourScratch,
@@ -560,6 +568,8 @@ internal fun LiquidMorphGlassSurface(
                                 shaderCache.lastHeight = h
                                 shaderCache.lastIsDark = isDark
                                 shaderCache.lastIsAmoled = isAmoled
+                                shaderCache.lastCapsuleLeft = geometry.capsuleLeftPx
+                                shaderCache.lastSwipeCenter = geometry.swipeCenterX
                             }
                             renderEffect = shaderCache.cachedEffect
                         }

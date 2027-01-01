@@ -664,10 +664,10 @@ internal fun DrawScope.drawSelectionDiscBodyFallback(
     drawRoundRect(
         brush = Brush.radialGradient(
             colors = listOf(
-                Color.White.copy(alpha = if (isDark) 0.20f else 0.42f),
-                Color.White.copy(alpha = if (isDark) 0.05f else 0.12f),
+                Color.White.copy(alpha = if (isDark) 0.12f else 0.28f),
+                Color.White.copy(alpha = if (isDark) 0.03f else 0.08f),
                 Color.Transparent,
-                Color.Black.copy(alpha = if (isDark) 0.22f else 0.07f)
+                Color.Black.copy(alpha = if (isDark) 0.16f else 0.05f)
             ),
             center = Offset(w * 0.48f, h * 0.36f),
             radius = maxOf(w, h) * 0.62f
@@ -675,21 +675,21 @@ internal fun DrawScope.drawSelectionDiscBodyFallback(
         cornerRadius = corner
     )
 
-    // Luminous selected-state cyan/teal meniscus caustic woven into lower curved lens edge
+    // Controlled selected-state meniscus tint woven lightly into lower curved lens edge
     drawRoundRect(
         brush = Brush.verticalGradient(
             colors = listOf(
                 Color.Transparent,
                 liquidAccent.copy(
                     alpha = when {
-                        isDirectDragging && isDark -> 0.30f
-                        isDirectDragging -> 0.22f
-                        isDark -> 0.22f
-                        else -> 0.16f
+                        isDirectDragging && isDark -> 0.18f
+                        isDirectDragging -> 0.14f
+                        isDark -> 0.11f
+                        else -> 0.08f
                     }
                 )
             ),
-            startY = h * 0.42f,
+            startY = h * 0.48f,
             endY = h
         ),
         cornerRadius = corner
@@ -728,7 +728,7 @@ internal fun DrawScope.drawSelectionDiscRimOverlay(
             brush = Brush.horizontalGradient(
                 colors = listOf(
                     Color.Transparent,
-                    Color.White.copy(alpha = if (isDark) 0.34f + lensRimAlpha * 0.45f else 0.54f),
+                    Color.White.copy(alpha = if (isDark) 0.26f + lensRimAlpha * 0.30f else 0.42f),
                     Color.Transparent
                 )
             ),
@@ -743,7 +743,7 @@ internal fun DrawScope.drawSelectionDiscRimOverlay(
             brush = Brush.horizontalGradient(
                 colors = listOf(
                     Color.Transparent,
-                    liquidAccent.copy(alpha = if (isDark) 0.34f + lensRimAlpha * 0.45f else 0.28f),
+                    liquidAccent.copy(alpha = if (isDark) 0.22f + lensRimAlpha * 0.26f else 0.18f),
                     Color.Transparent
                 )
             ),
@@ -780,7 +780,7 @@ internal fun DrawScope.drawSelectionDiscRimOverlay(
         brush = Brush.verticalGradient(
             colors = listOf(
                 Color.Transparent,
-                Color(0xFF7AE2FF).copy(alpha = if (isDark) 0.38f + safeSpeed * 0.18f else 0.42f),
+                Color(0xFF7AE2FF).copy(alpha = if (isDark) 0.26f + safeSpeed * 0.14f else 0.30f),
                 Color.Transparent
             )
         ),
@@ -789,13 +789,13 @@ internal fun DrawScope.drawSelectionDiscRimOverlay(
         useCenter = false,
         topLeft = Offset(outerInset, outerInset),
         size = outerSize,
-        style = Stroke(width = strokeW * 0.85f, cap = StrokeCap.Round)
+        style = Stroke(width = strokeW * 0.80f, cap = StrokeCap.Round)
     )
     drawArc(
         brush = Brush.verticalGradient(
             colors = listOf(
                 Color.Transparent,
-                Color(0xFFFFD8B5).copy(alpha = if (isDark) 0.22f + safeSpeed * 0.14f else 0.26f),
+                Color(0xFFFFD8B5).copy(alpha = if (isDark) 0.16f + safeSpeed * 0.10f else 0.20f),
                 Color.Transparent
             )
         ),
@@ -804,7 +804,7 @@ internal fun DrawScope.drawSelectionDiscRimOverlay(
         useCenter = false,
         topLeft = Offset(outerInset, outerInset),
         size = outerSize,
-        style = Stroke(width = strokeW * 0.80f, cap = StrokeCap.Round)
+        style = Stroke(width = strokeW * 0.76f, cap = StrokeCap.Round)
     )
 
     // Upper-left primary liquid meniscus specular highlight arc
@@ -812,7 +812,7 @@ internal fun DrawScope.drawSelectionDiscRimOverlay(
         brush = Brush.horizontalGradient(
             colors = listOf(
                 Color.Transparent,
-                Color.White.copy(alpha = if (isDark) 0.54f + lensRimAlpha * 0.32f else 0.80f),
+                Color.White.copy(alpha = if (isDark) 0.42f + lensRimAlpha * 0.24f else 0.62f),
                 Color.Transparent
             )
         ),
@@ -821,15 +821,15 @@ internal fun DrawScope.drawSelectionDiscRimOverlay(
         useCenter = false,
         topLeft = Offset(inset, inset),
         size = arcSize,
-        style = Stroke(width = strokeW * 1.05f, cap = StrokeCap.Round)
+        style = Stroke(width = strokeW * 0.96f, cap = StrokeCap.Round)
     )
 
-    // Lower-right soft cyan/teal refractive caustic bounce arc
+    // Lower-right subtle refractive caustic bounce arc
     drawArc(
         brush = Brush.horizontalGradient(
             colors = listOf(
                 Color.Transparent,
-                liquidAccent.copy(alpha = if (isDark) 0.52f + lensRimAlpha * 0.38f else 0.44f),
+                liquidAccent.copy(alpha = if (isDark) 0.30f + lensRimAlpha * 0.24f else 0.26f),
                 Color.Transparent
             )
         ),
@@ -838,7 +838,7 @@ internal fun DrawScope.drawSelectionDiscRimOverlay(
         useCenter = false,
         topLeft = Offset(inset, inset),
         size = arcSize,
-        style = Stroke(width = strokeW * 0.98f, cap = StrokeCap.Round)
+        style = Stroke(width = strokeW * 0.90f, cap = StrokeCap.Round)
     )
 
     // Motion-reactive tangential shoulder grazing glint (keeps lens feeling fluid during glides)

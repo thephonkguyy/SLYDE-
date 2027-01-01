@@ -93,10 +93,12 @@ class LiquidMorphNavigationTest {
             val explorer = LiquidMorphMath.computeTabTransform(3, p, geom, arcPx)
             val settings = LiquidMorphMath.computeTabTransform(4, p, geom, arcPx)
 
-            // Home is ALWAYS stationary and fully opaque
-            assertEquals("Home dx at p=$p", 0f, home.translationX, 0.001f)
+            // Home stays vertically centered and fully opaque throughout; glides cleanly onto leftAnchorCenterX
             assertEquals("Home dy at p=$p", 0f, home.translationY, 0.001f)
             assertEquals("Home alpha at p=$p", 1f, home.alpha, 0.001f)
+            if (p == 0f) {
+                assertEquals("Home dx at p=0", 0f, home.translationX, 0.001f)
+            }
 
             // Exact pair symmetry (Gallery <-> Settings, Player <-> Explorer)
             assertEquals("Near travel symmetry at p=$p", gallery.travelFraction, settings.travelFraction, 0.0001f)
@@ -123,12 +125,14 @@ class LiquidMorphNavigationTest {
             }
         }
 
-        // At p = 1.0 all four traveling buttons are absorbed (alpha == 0) and centered on their anchors
+        // At p = 1.0 Home is dead-center inside its circular anchor and all four traveling buttons are absorbed
+        val finalHome = LiquidMorphMath.computeTabTransform(0, 1f, geom, arcPx)
         val finalGallery = LiquidMorphMath.computeTabTransform(1, 1f, geom, arcPx)
         val finalPlayer = LiquidMorphMath.computeTabTransform(2, 1f, geom, arcPx)
         val finalExplorer = LiquidMorphMath.computeTabTransform(3, 1f, geom, arcPx)
         val finalSettings = LiquidMorphMath.computeTabTransform(4, 1f, geom, arcPx)
 
+        assertEquals(geom.leftAnchorCenterX, geom.tabCentersInRowPx[0] + finalHome.translationX, 0.5f)
         assertEquals(0f, finalGallery.alpha, 0.001f)
         assertEquals(0f, finalPlayer.alpha, 0.001f)
         assertEquals(0f, finalExplorer.alpha, 0.001f)
@@ -145,13 +149,19 @@ class LiquidMorphNavigationTest {
         val cy = geom.centerY
         val density = 2f
         val path = Path()
-        val samples = FloatArray(65)
+        val samples = FloatArray(129)
 
         // Frame p = 0.0: single continuous capsule + separate Swipe circle
         val c0 = LiquidMorphMath.computeContourState(0f, geom, density)
         assertTrue("Main capsule center must be solid at p=0", LiquidMorphMath.evaluateContourSdf(geom.capsuleRightPx * 0.5f, cy, cy, c0) < 0f)
         assertTrue("Gap between capsule and Swipe must be open at p=0", LiquidMorphMath.evaluateContourSdf(geom.capsuleRightPx + 10f, cy, cy, c0) > 0f)
         assertTrue("Swipe button must be solid at p=0", LiquidMorphMath.evaluateContourSdf(geom.rightAnchorCenterX, cy, cy, c0) < 0f)
+
+        // Exact mirror-symmetric outer margins and merge blend radii across mid-morph frames
+        listOf(0.15f, 0.25f, 0.40f, 0.50f, 0.65f, 0.80f, 0.90f, 1.0f).forEach { p ->
+            val st = LiquidMorphMath.computeContourState(p, geom, density)
+            assertEquals("Left/right merge k symmetry at p=$p", st.kLeftMergePx, st.kRightBridgePx, 0.001f)
+        }
 
         // Frame p = 0.25: right bridge neck opens toward Swipe, center neck starts pinching
         val c25 = LiquidMorphMath.computeContourState(0.25f, geom, density)
@@ -164,12 +174,21 @@ class LiquidMorphNavigationTest {
         assertTrue("Home droplet solid at p=0.50", LiquidMorphMath.evaluateContourSdf(geom.leftAnchorCenterX, cy, cy, c50) < 0f)
         assertTrue("Swipe droplet solid at p=0.50", LiquidMorphMath.evaluateContourSdf(geom.rightAnchorCenterX, cy, cy, c50) < 0f)
 
-        // Frame p = 1.00: EXACT two separated rounded droplets (Home left, Swipe right)
+        // Frame p = 1.00: EXACT two identical, mirror-aligned circular droplets (Home left, Swipe right)
         val c100 = LiquidMorphMath.computeContourState(1.0f, geom, density)
         assertTrue("Home droplet solid at p=1", LiquidMorphMath.evaluateContourSdf(geom.leftAnchorCenterX, cy, cy, c100) < 0f)
         assertTrue("Swipe droplet solid at p=1", LiquidMorphMath.evaluateContourSdf(geom.rightAnchorCenterX, cy, cy, c100) < 0f)
         assertTrue("Empty middle must be open at p=1", LiquidMorphMath.evaluateContourSdf(geom.rowWidthPx * 0.5f, cy, cy, c100) > 0f)
         assertEquals(0f, c100.kCenterNeckPx, 0.001f)
+        assertEquals(0f, c100.kLeftMergePx, 0.001f)
+        assertEquals(0f, c100.kRightBridgePx, 0.001f)
+        assertEquals(0f, c100.leftLobeRadius, 0.001f)
+        assertEquals("Home & Swipe radii must match exactly at p=1", c100.leftCapsuleRadius, c100.rightAnchorRadius, 0.01f)
+        assertEquals("Home circle min==max at p=1", c100.leftCapsuleMinX, c100.leftCapsuleMaxX, 0.01f)
+        assertEquals("Swipe circle min==max at p=1", c100.rightCapsuleMinX, c100.rightCapsuleMaxX, 0.01f)
+        val leftOuterMargin = c100.leftCapsuleMinX - c100.leftCapsuleRadius
+        val rightOuterMargin = geom.rowWidthPx - (c100.rightAnchorCenterX + c100.rightAnchorRadius)
+        assertEquals("Left & right screen-edge margins must be mirror-identical", leftOuterMargin, rightOuterMargin, 0.5f)
 
         // Reusable zero-allocation contour path builds valid non-empty geometry across all keyframes
         listOf(0f, 0.25f, 0.50f, 0.75f, 1.0f).forEach { p ->
@@ -178,6 +197,10 @@ class LiquidMorphNavigationTest {
             val bounds = path.getBounds()
             assertTrue("Contour path non-empty at p=$p", bounds.width > 50f && bounds.height > 20f)
         }
+
+        // At p = 1.0 height must equal exact diameter of both matching circular anchors
+        val finalBounds = path.getBounds()
+        assertEquals("Settled contour height matches exact anchor diameter", c100.leftCapsuleRadius * 2f, finalBounds.height, 0.5f)
     }
 
     @Test
